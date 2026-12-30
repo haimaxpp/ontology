@@ -1,0 +1,1 @@
+"""OntoCore ontology-kernel."""

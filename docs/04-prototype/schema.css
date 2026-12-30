@@ -1,0 +1,59 @@
+/* Follow the Studio inspector: blue for provenance, amber for items requiring review. */
+dialog.schema-dialog{width:min(990px,96vw);padding:var(--pad)}
+.schema-grid,.schema-pair,.schema-mapping{display:grid;align-items:center;gap:12px}
+.schema-grid{grid-template-columns:minmax(180px,23%) 1fr;gap:var(--pad);align-items:start}
+.catalog-picker{padding:16px;background:var(--bg);border-radius:10px;display:grid;gap:10px}
+.catalog-scope{width:100%;font-size:13px}
+.catalog-scope summary{color:var(--brand)}
+.catalog-scope small,.catalog-scope code{display:block;margin-top:5px}
+.catalog-picker input,.catalog-picker button{width:100%;text-align:left}
+.catalog-picker button[aria-pressed=true]{background:var(--surface);box-shadow:inset 3px 0 var(--brand)}
+.catalog-picker button small,.schema-hint small,.schema-mapping label small{display:block;margin:2px 0 0}
+.schema-pair{grid-template-columns:1fr 1fr;margin:12px 0 20px}
+.schema-mapping{grid-template-columns:1.1fr auto 1fr minmax(105px,auto);border-top:1px solid var(--line);padding:9px 0}
+.schema-match .row+.schema-mapping{margin-top:9px}
+.schema-mapping label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.schema-mapping input[type=checkbox]{accent-color:var(--brand);width:16px;height:16px;flex-shrink:0}
+.schema-mapping input:not([type=checkbox]){font:13px/1.55 var(--mono);padding:7px 9px}
+.schema-mapping input:disabled,.schema-dialog input[readonly]{background:var(--bg);color:var(--muted)}
+.schema-mapping.excluded code{color:var(--muted)}
+.schema-mapping:focus-within{background:var(--soft)}
+.schema-hint,.api-line,.drift-list{padding:14px 16px;margin:14px 0;border-radius:8px}
+.schema-hint{background:var(--soft);border-left:3px solid var(--brand)}
+.schema-hint p,.api-line p{margin:8px 0 0;font-size:13px}
+.api-line{background:var(--bg);margin:18px 0 0}
+.api-line button{margin-top:10px}
+.drift-list{background:#fff8eb;border-left:3px solid var(--warning)}
+.drift-list .list-row{padding:8px 0;border:none}
+.schema-fields{margin:18px 0 8px}
+.bound-field{padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.mapping-lead{margin:0 0 10px;font-size:13px;color:var(--muted)}
+.mapping-table{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:8px 0 12px}
+.mapping-head,.mapping-row{display:grid;grid-template-columns:minmax(140px,1.2fr) minmax(120px,1fr) auto;gap:10px;align-items:center;padding:9px 12px}
+.mapping-head{background:var(--bg);color:var(--muted);font-size:12px;font-weight:600}
+.mapping-row{border-top:1px solid var(--line);font-size:13px}
+.mapping-row small,.mapping-unused small{display:block;margin-top:2px;color:var(--muted)}
+.mapping-table.edit .mapping-row{grid-template-columns:minmax(140px,1fr) minmax(160px,1.1fr) minmax(90px,auto)}
+.mapping-table.compact .mapping-row,.mapping-table.compact .mapping-head{padding:7px 10px}
+.mapping-row select{width:100%;font:13px/1.4 var(--mono);padding:6px 8px}
+.mapping-unused{margin:8px 0 12px;padding:10px 12px;background:var(--bg);border-radius:8px}
+.candidate .mapping-table{margin-top:8px}
+.policy-toggle{display:inline-flex;gap:10px;align-items:center}
+.policy-toggle span{display:block;width:34px;padding:3px;border-radius:16px;background:var(--muted)}
+.policy-toggle span::before{content:'';display:block;width:14px;height:14px;background:var(--surface);border-radius:50%}
+.policy-toggle[aria-pressed=true] span{background:var(--brand)}
+.policy-toggle[aria-pressed=true] span::before{transform:translateX(14px)}
+@media(max-width:900px){
+  .schema-grid{grid-template-columns:1fr}
+  .catalog-picker{display:flex;align-items:center;flex-wrap:wrap;padding:12px}
+  .catalog-picker button{flex:1 1 140px}
+  .catalog-picker>small:last-child{flex-basis:100%}
+}
+@media(max-width:650px){
+  .schema-grid,.schema-pair,.schema-mapping,.mapping-head,.mapping-row,.mapping-table.edit .mapping-row{gap:8px;grid-template-columns:1fr}
+  .schema-mapping{grid-template-columns:1fr}
+  .schema-mapping>span{display:none}
+  .schema-dialog .footer{position:sticky;bottom:0;background:var(--surface);padding:10px 0}
+  .schema-dialog .footer button{padding:6px 9px}
+  .schema-pair{grid-template-columns:1fr}
+}

@@ -1,0 +1,23 @@
+{
+  "common": {
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "logout": "Sign out",
+    "save": "Save"
+  },
+  "auth": {
+    "invalid": "Invalid username or password",
+    "login": "Sign in",
+    "password": "Password",
+    "username": "Username"
+  },
+  "menu": {
+    "ai": "AI modeling",
+    "audit": "Audit",
+    "graph": "Relation canvas",
+    "model": "Ontology model",
+    "overview": "Overview",
+    "releases": "Releases",
+    "verify": "Business verification"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "name": "@vben/web-antd",
+  "version": "5.8.0",
+  "homepage": "https://vben.pro",
+  "bugs": "https://github.com/vbenjs/vue-vben-admin/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vbenjs/vue-vben-admin.git",
+    "directory": "apps/web-antd"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "vben",
+    "email": "ann.vben@gmail.com",
+    "url": "https://github.com/anncwb"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "pnpm vite build --mode production",
+    "build:analyze": "pnpm vite build --mode analyze",
+    "build:isolated": "node ../../scripts/isolated-vite.mjs build",
+    "dev": "pnpm vite --mode development",
+    "dev:isolated": "node ../../scripts/isolated-vite.mjs serve",
+    "preview": "vite preview",
+    "test:browser": "playwright test",
+    "typecheck": "vue-tsc --noEmit",
+    "generate:api": "node -e \"console.log('OntoCore OpenAPI types are generated after the kernel contract is exported')\""
+  },
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "dependencies": {
+    "@vben-core/typings": "workspace:*",
+    "@vben/access": "workspace:*",
+    "@vben/common-ui": "workspace:*",
+    "@vben/constants": "workspace:*",
+    "@vben/hooks": "workspace:*",
+    "@vben/icons": "workspace:*",
+    "@vben/layouts": "workspace:*",
+    "@vben/locales": "workspace:*",
+    "@vben/plugins": "workspace:*",
+    "@vben/preferences": "workspace:*",
+    "@vben/request": "workspace:*",
+    "@vben/stores": "workspace:*",
+    "@vben/styles": "workspace:*",
+    "@vben/types": "workspace:*",
+    "@vben/utils": "workspace:*",
+    "@antv/x6": "^3.1.8",
+    "@vueuse/core": "catalog:",
+    "ant-design-vue": "catalog:",
+    "tslib": "^2.9.1",
+    "dayjs": "catalog:",
+    "pinia": "catalog:",
+    "vue": "catalog:",
+    "vue-router": "catalog:"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "openapi-typescript": "catalog:"
+  }
+}

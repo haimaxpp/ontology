@@ -1,0 +1,26 @@
+# Dedicated to the opt-in integration suite. Do not reuse it as a deployment.
+services:
+  postgres:
+    image: docker.io/library/postgres:16
+    environment:
+      POSTGRES_USER: ontocore_test
+      POSTGRES_DB: ontocore_test
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_test_password
+    secrets:
+      - pg_test_password
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ontocore_test", "-d", "ontocore_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - pg_test_data:/var/lib/postgresql/data
+
+volumes:
+  pg_test_data:
+
+secrets:
+  pg_test_password:
+    file: ${ONTOCORE_PG_TEST_PASSWORD_FILE:?set by the test fixture}

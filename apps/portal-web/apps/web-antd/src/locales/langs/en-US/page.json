@@ -1,0 +1,26 @@
+{
+  "登录": "Sign in",
+  "概览": "Overview",
+  "本体模型": "Ontology model",
+  "关系画布": "Relation canvas",
+  "AI 建模": "AI modeling",
+  "业务验证": "Business verification",
+  "版本与发布": "Releases",
+  "操作审计": "Audit",
+  "本体空间": "Ontology spaces",
+  "403": "403",
+  "404": "404",
+  "auth": {
+    "login": "Sign in",
+    "register": "Register",
+    "codeLogin": "Code login",
+    "qrcodeLogin": "QR login",
+    "forgetPassword": "Forgot password",
+    "profile": "Profile"
+  },
+  "dashboard": {
+    "title": "Overview",
+    "analytics": "Analytics",
+    "workspace": "Workspace"
+  }
+}

@@ -1,0 +1,27 @@
+[project]
+name = "ontology-kernel"
+version = "0.1.0"
+description = "OntoCore 本体构建平台内核（元模型 / 运行时 / MCP）"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    "pydantic>=2.10",
+    "httpx>=0.28",
+    "psycopg[binary]>=3.3,<4",
+    "minio>=7.2,<8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "httpx>=0.28"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

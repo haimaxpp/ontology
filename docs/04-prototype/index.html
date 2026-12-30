@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval' file:; style-src 'self' file:; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>OntoCore · 企业语义中枢 / 离线模拟</title>
+  <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="workflows.css">
+  <script defer src="vendor/vue.global.prod.js"></script>
+  <script defer src="model.js"></script>
+  <link rel="stylesheet" href="schema.css">
+  <link rel="stylesheet" href="runtime.css">
+  <script defer src="schema.js"></script>
+  <script defer src="schema-studio.js"></script>
+  <script defer src="release-review.js"></script>
+  <script defer src="graph.js"></script>
+  <script defer src="ai-plan.js"></script>
+  <script defer src="ai.js"></script>
+  <script defer src="workbench.js"></script>
+  <script defer src="verify.js"></script>
+  <script defer src="runtime-tools.js"></script>
+  <script defer src="runtime-workspace.js"></script>
+  <script defer src="studio.js"></script>
+</head>
+<body>
+<div id="app" v-cloak :class="{guest:!session}" @keydown.esc="query='';drawer=false;source=null">
+  <section v-if="!session" class="login-page">
+    <form class="login-card" @submit.prevent="login">
+      <div class="brand login-brand"><svg width="34" height="36" viewBox="0 0 36 36" aria-hidden="true"><path fill="#638fff" d="M18 0 34 9 18 18 2 9z"/><path fill="#4272eb" d="M2 12 17 21v15L2 27z"/><path fill="#91e4df" d="M34 12 19 21v15l15-9z"/></svg><div>OntoCore<small>企业语义中枢</small></div></div>
+      <h1>登录</h1>
+      <p>P1 使用本地账号登录。当前不按角色区分菜单或数据范围。</p>
+      <label>用户名<input v-model="loginName" autocomplete="username" required></label>
+      <label>口令<input v-model="loginSecret" type="password" autocomplete="current-password" required></label>
+      <p v-if="loginError" role="alert" class="bad">{{loginError}}</p>
+      <button class="primary" type="submit">登录</button>
+      <small>演示账号：engineer / engineer。也可使用 zhangsan、wangwu，登录后能力相同。刷新后需重新登录。</small>
+    </form>
+  </section>
+  <template v-else>
+  <button v-if="drawer" class="shade" aria-label="关闭导航" @click="drawer=false"></button>
+  <aside :class="{shown:drawer}">
+    <div class="brand"><svg width="34" height="36" viewBox="0 0 36 36" aria-hidden="true"><path fill="#638fff" d="M18 0 34 9 18 18 2 9z"/><path fill="#4272eb" d="M2 12 17 21v15L2 27z"/><path fill="#91e4df" d="M34 12 19 21v15l15-9z"/></svg><div>OntoCore<small>企业语义中枢</small></div></div>
+    <nav aria-label="主导航">
+      <section v-for="[group,...items] in nav" :key="group">
+        <h2>{{group}}</h2>
+        <button v-for="item in items" :key="item" :aria-label="item" :aria-current="page===item?'page':null" @click="openNav(item)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item]"/></svg>{{item}}
+          <b v-if="item==='AI 建模'&&pending">{{pending}}</b><b v-else-if="item==='版本管理'&&(liveDelta.length||pendingLive)">{{liveDelta.length||1}}</b><b v-else-if="item==='数据映射与路由'&&schema.schemaAlerts.length">{{schema.schemaAlerts.length}}</b>
+        </button>
+      </section>
+    </nav>
+  </aside>
+  <div class="workspace">
+    <header>
+      <button class="hamburger" @click="drawer=!drawer" aria-label="打开导航">☰</button>
+      <div class="crumb">OntoCore <span>/</span> <strong>{{page}}</strong></div>
+      <div class="search" @focusout="!$event.currentTarget.contains($event.relatedTarget) && (query='')">
+        <input v-model="query" type="search" placeholder="搜索对象、属性或关系" aria-label="全局搜索" @keydown.enter="hits[0]&&open(hits[0].id,undefined,hits[0].name)">
+        <section v-if="query" class="results"><button v-for="h in hits" @click="open(h.id,undefined,h.name)">{{h.label}} <code>{{h.id}}{{h.name?'.'+h.name:''}}</code></button><p v-if="!hits.length">当前模型没有匹配项</p></section>
+      </div>
+      <div class="header-status">
+        <span class="badge offline">离线模拟</span><button class="active-tag" @click="openReleaseReview">当前上线 <code>v{{active.tag}}</code></button>
+        <div class="account">
+          <span class="account-avatar" aria-hidden="true">{{session.name.slice(0,1)}}</span>
+          <div><strong>{{session.name}}</strong><small :title="session.code?('人员编码 '+session.code):'未绑定人员编码'">{{session.username}} · 本地登录</small></div>
+          <button type="button" class="text" @click="logout">退出</button>
+        </div>
+      </div>
+    </header>
+    <main :class="{wide:page==='关系画布'}">
+      <div class="heading">
+        <div><h1>{{page==='概览'?'工作台':page}}</h1><p v-if="page==='概览'">管理共享业务概念，沿实例检查关系能否解析。</p><p v-else-if="page==='查询浏览'">按运行集合浏览对象实例：先用完整业务编码查到记录，再在同一页打开属性、关联对象和局部图谱。</p><p v-else-if="page==='数据映射与路由'">先核对各对象的绑定和草稿路由，再跳回对象或包详情维护。草稿变更需发布并上线后，查询浏览才会改用。本页不改路由、不输入 SQL。</p><p v-else-if="page==='业务验证'">先选已上线业务域，再验证该域已登记的业务能力。本页只使用当前运行集合，方便测试查单、报障和催办。</p><p v-else-if="page==='AI 建模'">先建任务，优先从中台物理表生成对象与字段绑定，再用本地文本补充语义。确认后写入草稿，不自动发布。</p><p v-else-if="page==='版本管理'">先看当前草稿相对当前上线改了什么，检查通过后再发布。默认发布并上线；也可以只保存版本，稍后再上线。</p></div>
+        <div class="bar" v-if="page==='查询浏览'"><span class="badge good">运行集合 {{active.id}} · v{{active.tag}}</span></div>
+        <div class="bar" v-if="page==='数据映射与路由'"><span class="badge offline">连接均未联调</span><span>结构草稿 r{{revision}}</span><span>当前上线 v{{active.tag}}</span></div>
+        <div class="bar" v-if="page==='概览'"><button @click="go('关系画布')">打开关系画布</button><button class="primary" @click="switchView(null);go('本体模型')">进入本体模型 →</button></div>
+        <div class="bar" v-if="['本体模型','关系画布','AI 建模'].includes(page)">
+          <select aria-label="模型版本" :value="viewing?.id||''" @change="switchView(sets.find(s=>s.id===$event.target.value)||null)"><option value="">草稿 · r{{revision}}</option><option :value="active.id">当前上线 · v{{active.tag}}</option><option v-for="s in sets.filter(item=>item.id!==active.id)" :key="s.id" :value="s.id">{{setRole(s)}} · v{{s.tag}} · 只读</option></select>
+          <template v-if="page==='本体模型'"><button :disabled="readOnly" @click="staged=null;fileText='';show('导入结构')">导入</button><button @click="format='model';show('导出结构')">导出</button></template>
+          <button class="primary" @click="openReleaseReview">版本管理 · {{liveDelta.length}}</button>
+        </div>
+        <div class="bar" v-if="page==='业务验证'"><span class="badge good">运行集合 {{active.id}}</span><span>登录人 {{session.name}}{{session.code?' · '+session.code:''}}</span></div>
+        <div class="bar" v-if="page==='版本管理'"><button @click="chooseReview();validate()">执行分项检查</button><button :disabled="!canPublish||!!reviewedSet" @click="show('确认联合发布',{base:publishRevision,tag:nextTag})">只发布，暂不上线</button><button class="primary" :disabled="!canPublish||!!reviewedSet" @click="show('确认发布并上线',{base:publishRevision,tag:nextTag})">发布并上线</button></div>
+      </div>
+      <div class="callout" v-if="readOnly&&['本体模型','关系画布','AI 建模'].includes(page)">正在查看 {{viewing.id}} 的只读快照，不改变运行集合。 <button @click="switchView(null)">返回草稿</button></div>
+      <template v-if="page==='概览'">
+        <section class="inventory panel">
+          <div v-for="[n,desc,where] in [[draft.types.length,'对象类型','本体模型'],[draft.links.length,'关系类型','关系画布'],[liveDelta.length,'未上线变更','版本管理'],[pending,'待审候选','AI 建模']]">
+            <button @click="openKpi(where)"><strong>{{n}}</strong>{{desc}} <span>↗</span></button>
+          </div>
+          <div class="version"><small>联合运行集合 · {{active.id}}</small><strong>Core + ITSM <code>v{{active.tag}}</code></strong><button class="text" @click="openReleaseReview">草稿相对上线 · {{liveDelta.length}} 项差异 →</button></div>
+        </section>
+        <section class="panel source-center" aria-label="源端变更中心">
+          <div class="row"><div><h2>源端变更中心 <small>{{schema.schemaAlerts.length?`发现 ${schema.schemaAlerts.length} 项目录观测变化 · ${schema.schemaAlerts.filter(a=>a.block).length} 项阻断`:'当前没有待核对变化'}}</small></h2>
+            <p v-if="schema.schemaAlerts.length">已汇总到「待处理」，逐项查看影响与修复。SQL 路由对象的列变化会阻断新发布和对应查询。</p>
+            <p v-else>汇总所有已绑定对象的目录观测。仍走业务 API 的对象只核对接模依据；SQL 路由对象的列变化会阻断新发布和对应查询。</p></div>
+            <button @click="openMapping(schema.schemaAlerts.length?'drift':'routes')">查看数据映射与路由 →</button></div>
+        </section>
+        <section class="panel release-summary release-strip" aria-label="发布检查">
+          <div class="row">
+            <div class="row release-head"><h2>发布检查</h2><span class="badge" :class="report===publishRevision?(M.blocked(gates)?'bad':'good'):'offline'">{{report===publishRevision?(M.blocked(gates)?'有阻断项':'样例检查通过'):'尚未检查'}}</span><small>草稿 r{{publishRevision}} 相对上线 v{{active.tag}} · {{liveDelta.length}} 项净变更</small></div>
+            <div class="bar"><button class="text" @click="checkRelease">执行分项检查</button><button class="text" @click="openReleaseReview">前往版本管理 →</button></div>
+          </div>
+          <div v-if="report===publishRevision&&gates.some(c=>c.status==='fail')" class="release-fails">
+            <div v-for="item in gates.filter(c=>c.status==='fail')" :key="item.key" class="release-fail"><span class="badge bad">阻断</span><span>{{item.label}}</span><small>{{item.reason}}</small><button class="text" @click="item.key==='schema_reference'?openMapping('drift'):openReleaseReview()">查看</button></div>
+          </div>
+          <p v-else-if="report!==publishRevision" class="hint">检查结果不会随草稿自动刷新，请先执行分项检查。</p>
+        </section>
+        <div class="split overview">
+          <div class="stack">
+            <section class="panel journey">
+              <div class="row"><h2>关系验证 <small> / 草稿 · 样例</small></h2><button class="text" @click="switchView(null);open(incident);sampleNo='GZ00000086';show('查看实例')">查看实例 →</button></div>
+              <p>GZ00000086 的处理人在哪个部门？</p>
+              <div class="path-line" v-if="M.resolve(draft,'GZ00000086').steps.length">
+                <template v-for="([label,title,code],i) in M.resolve(draft,'GZ00000086').steps">
+                  <div v-if="i" class="connector"><span>{{i===1?'处理人':'任职于'}}</span></div>
+                  <button class="entity" @click="switchView(null);open([incident,'core:Employee','core:Organization'][i])"><em>{{['单','人','组'][i]}}</em><small>{{['故障单','员工','组织'][i]}}</small><strong>{{title}}</strong><code>{{code}}</code></button>
+                </template>
+              </div>
+              <div v-else class="callout">{{M.resolve(draft,'GZ00000086').message}}</div>
+              <div class="row footer"><span>{{M.resolve(draft,'GZ00000086').steps.length?'✓ 两跳已解析 · 按业务键关联':'! 关系未就绪'}}</span><code>sample / 非真实联调</code></div>
+            </section>
+            <section class="panel"><div class="row"><h2>本体包</h2><small>草稿 · r{{revision}}</small></div>
+              <div class="space" v-for="g in draftGroups" :key="g.key"><div class="row"><button class="text" @click="switchView(null);openPackage(g.key)"><i :class="packageMark(g.key)"></i>{{g.label}} <code>{{g.key}}</code></button><small>{{g.types.length}} 个对象 / {{g.links.length}} 条关系</small></div>
+                <div class="bar"><button v-for="t in g.types" @click="switchView(null);open(t.id)">{{t.label}}</button><small v-if="g.refs.length">引用 {{g.refs.map(t=>t.label).join('、')}}</small></div>
+              </div>
+              <div class="row footer"><span>Scenario · 本人报障</span><button class="text" @click="switchView(null);openPackage('itsm')">查看场景范围 →</button></div>
+            </section>
+          </div>
+          <div class="stack">
+            <section class="panel tasks"><div class="row"><h2>待处理</h2></div>
+              <button v-for="a in schema.schemaAlerts" :key="a.id" @click="schema.locateSource(a.id)"><span class="badge" :class="a.block?'bad':'warn'">结构</span><div>{{a.table}} · {{a.issues.length}} 项待核对<small>{{a.id}} · 查看影响与修复建议</small></div>›</button>
+              <button v-for="item in gates.filter(c=>c.status==='fail'&&c.key!=='schema_reference')" @click="openReleaseReview"><span class="badge bad">阻断</span><div>{{item.label}}<small>{{item.reason}}</small></div>›</button>
+              <button @click="switchView(null);open(incident);sampleNo='GZ00000087';show('查看实例')"><span class="badge warn">缺码</span><div>故障单 → 处理人<small>GZ00000087 仅返回姓名，不能确定部门</small></div>›</button>
+              <button @click="switchView(null);open(incident);tab='动作'"><span class="badge warn">联调</span><div>查单与催办<small>样例可用，真实接口待确认</small></div>›</button>
+              <button @click="openKpi('AI 建模')"><span class="badge">建模</span><div>{{pending?`${pending} 项候选待确认`:'从物理表或文档建模'}}<small>集中审阅后写入草稿</small></div>›</button>
+            </section>
+            <button class="entry" @click="go('业务验证')">在运行版验证业务问题 <span>→</span></button>
+          </div>
+        </div>
+      </template>
+      <template v-else-if="['本体模型','关系画布'].includes(page)">
+        <div class="model-layout" :class="{graph:page==='关系画布',full:!showInspector&&page==='关系画布'}">
+          <section v-if="page==='本体模型'" class="panel tree">
+            <div class="row"><h2>本体树</h2><button class="domain-create" aria-label="新建业务域" :disabled="readOnly" @click="beginDomain">＋ 新建业务域</button></div>
+            <input type="search" v-model="treeQuery" placeholder="筛选名称或标识" aria-label="筛选本体树">
+            <section v-for="g in groups" :key="g.key">
+              <div class="row"><button class="package-tree-link" :aria-label="g.label+'包详情'" :aria-pressed="origin===g.key&&!selected" @click="openPackage(g.key)"><i :class="packageMark(g.key)"></i><strong>{{g.label}}</strong><small>{{g.key}}<template v-if="!M.isReleaseMember(g.key)"> · 隔离草稿</template></small></button><button class="text" :disabled="readOnly" @click="show('新增对象',{packageKey:g.key})">＋ 对象</button></div>
+              <button class="tree-item" v-for="t in [...g.types,...g.refs].filter(t=>match(t))" :class="{chosen:selected===t.id&&origin===g.key}" @click="select(t.id,g.key)">{{t.label}}<small>{{t.packageKey===g.key?t.localName:'引自主数据'}}</small></button>
+              <details :open="!!treeQuery||!!link&&origin===g.key"><summary>关系类型 · {{g.links.length}}</summary>
+                <button class="tree-item" v-for="l in g.links.filter(t=>match(t))" :class="{chosen:selected===l.id}" @click="select(l.id)">{{l.label}}<small>{{l.cardinality}}</small></button>
+              </details>
+            </section>
+          </section>
+          <section v-else class="panel canvas">
+            <div class="bar tools">
+              <select aria-label="画布范围" :value="scope" @change="setScope($event.target.value)"><option value="">全部本体包</option><option v-for="item in groups" :key="item.key" :value="item.key">{{item.label}}</option></select>
+              <button :aria-pressed="focus" @click="focus=!focus">仅看选中连线</button>
+              <button :disabled="readOnly" :aria-pressed="linking" @click="source=linking?null:''">{{linking?'取消连线':'连线建关系'}}</button>
+              <button @click="showInspector=!showInspector">{{showInspector?'收起':'展开'}}检视器</button>
+            </div>
+            <div class="row keybar"><small><i class="core"></i>主数据　<i class="itsm"></i>运维域<template v-if="dots.some(t=>!M.isReleaseMember(t.packageKey))">　<i class="draft-domain"></i>隔离域</template></small><small>{{linking?(source?'选择目标对象':'请选择本域源对象'):'拖动节点或空白处 · 滚轮缩放'}}</small></div>
+            <p v-if="!dots.length" class="callout">当前包还没有对象。<button class="text" @click="openPackage(scope)">回到本体模型添加 →</button></p>
+            <svg ref="stage" class="stage" :view-box.camel="viewBox" aria-label="本体关系图" @wheel.prevent="scale($event.deltaY<0?1.12:1/1.12)" @pointerdown="down($event)" @pointermove="move" @pointerup="up" @pointercancel="stop" @lostpointercapture="stop">
+              <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7z" fill="#546d93"/></marker></defs>
+              <g v-for="l in edges" :key="l.id" class="edge" :class="{lit:related(l),chosen:selected===l.id}" role="button" tabindex="0" :aria-label="l.label+' '+l.cardinality" @pointerdown.stop @click.stop="select(l.id,scope)" @keydown.enter="select(l.id,scope)">
+                <title>{{find(l.from).label}} → {{find(l.to).label}} · {{l.label}} / {{l.cardinality}}</title>
+                <path class="hit" :d="l.d"/><path class="line" :d="l.d" marker-end="url(#arrow)"/>
+                <rect :x="l.x-60" :y="l.y-14" width="120" height="28" rx="6"/><text :x="l.x" :y="l.y+5">{{l.label.length>5?l.label.slice(0,4)+'…':l.label}} · {{l.cardinality}}</text>
+              </g>
+              <g v-for="t in dots" :key="t.id" :transform="`translate(${t.x} ${t.y})`" class="node" :class="{itsm:t.packageKey==='itsm','draft-domain':!M.isReleaseMember(t.packageKey),chosen:t.id===selected||t.id===source,dim:!bright(t.id)&&!linking}" tabindex="0" role="button" :aria-label="t.label" @pointerdown.stop="down($event,t.id)" @keydown.enter="choose(t.id)" @keydown.space.prevent="choose(t.id)">
+                <title>{{t.label}} · {{t.id}} / {{t.primaryKey}}</title><circle r="51"/><circle v-if="t.id===selected||t.id===source" class="halo" r="57"/>
+                <text y="-3">{{t.label.length>5?t.label.slice(0,4)+'…':t.label}}</text><text class="sub" y="18">{{t.localName.length>13?t.localName.slice(0,11)+'…':t.localName}}</text>
+                <text v-if="scope&&scope!=='core'&&t.packageKey==='core'" class="ref" y="78">引自主数据</text>
+              </g>
+            </svg>
+            <div class="row tools"><small>{{dots.length}} 对象 · {{edges.length}} 关系</small><div class="bar"><button @click="scale(.8)" aria-label="缩小">−</button><code>{{Math.round(zoom*100)}}%</code><button @click="scale(1.25)" aria-label="放大">＋</button><button @click="fit">适应画布</button></div></div>
+          </section>
+          <section class="panel inspector" v-if="showInspector||page==='本体模型'">
+            <div v-if="obj&&origin!==obj.packageKey" class="callout">引自{{model.packages[obj.packageKey].label}} · 只读 <button @click="open(selected,obj.packageKey)">去{{model.packages[obj.packageKey].label}}</button></div>
+            <div v-else-if="link&&locked&&!readOnly" class="callout">此关系来自其他包 · 只读 <button @click="open(selected)">去关系定义</button></div>
+            <template v-if="obj">
+              <div class="row"><div><small><i :class="packageMark(obj.packageKey)"></i>{{model.packages[obj.packageKey].label}} / 对象类型</small><h2>{{obj.label}} <code>{{obj.localName}}</code></h2></div><div class="bar"><button v-if="M.isReleaseMember(obj.packageKey)" @click="openQueryBrowse(obj.id)">查询浏览</button><button v-if="M.isReleaseMember(obj.packageKey)" @click="sampleNo='GZ00000086';show('查看实例')">查看实例</button></div></div>
+              <p>{{obj.definition||'尚无业务说明'}}</p><div class="bar"><span class="badge">主键 · {{obj.primaryKey}}</span><small>{{describe(obj)}}</small></div>
+              <section v-if="referenceUsages.length" class="reference-uses" :aria-label="origin===obj.packageKey?'跨域引用':'本域引用'">
+                <h3>{{origin===obj.packageKey?'被其他域引用':'本域为什么引用'}}</h3>
+                <div v-for="{link:relation,source:owner} in referenceUsages" :key="relation.id" class="row"><span>{{model.packages[owner.packageKey].label}} · {{owner.label}}</span><button class="text" @click="open(relation.id)">{{relation.label}} ↗</button></div>
+                <small>基于此视图的建模关系，不代表运行能力已开通。</small>
+              </section>
+              <div class="tabs"><button v-for="k in menus" :aria-pressed="tab===k" @click="tab=k">{{k}}</button></div>
+              <template v-if="tab==='属性'">
+                <div class="row"><h3>对象属性 · {{obj.properties.length}}</h3><button v-if="!locked" @click="editProp()">＋ 新增属性</button></div>
+                <div v-if="obj.schema" class="row schema-hint"><span>中台表 · <code>{{obj.schema.table}}</code> / S{{obj.schema.version}}</span><button class="text" @click="tab='数据来源'">{{schema.drift.length?'有变化 · 查看影响':'检查字段绑定'}} →</button></div>
+                <div v-for="p in obj.properties" class="list-row" :class="{match:highlight===p.name}">
+                  <div><strong>{{p.label}}</strong> <code>{{p.name}}</code><small v-if="p.name===obj.primaryKey">主键{{obj.localName==='Employee'?' · 与 ITSM 用户 ID 同码':''}}</small><small v-if="obj.schema">物理列 · {{obj.schema.fields.find(f=>f.name===p.name)?.column||'未绑定'}}</small></div>
+                  <div class="bar"><code>{{p.dataType}}</code><small>{{p.required?'必填':'可选'}}</small><button v-if="!locked" class="text" @click="editProp(p)">编辑</button></div>
+                </div>
+              </template>
+              <section v-if="tab==='数据来源'" class="schema-panel" aria-label="对象数据来源">
+                <div class="row"><h3>建模依据 · 中台表结构</h3><span class="badge">建模元数据</span></div>
+                <template v-if="obj.schema">
+                  <div class="row schema-hint"><div><strong>{{obj.schema.table}}</strong> · S{{obj.schema.version}}<small>样例中台 / 按对象属性核对物理列，一对一映射</small></div>
+                    <span class="badge" :class="schema.drift.length?'warn':'good'">{{readOnly?'历史引用':schema.drift.length?'待核对':'结构一致'}}</span></div>
+                  <template v-if="!locked&&schema.canMaintain">
+                    <p>最近完整快照 S{{schema.currentScan.version}} · {{schema.currentScan.time}}（模拟）</p>
+                    <div class="bar"><button @click="schema.scanSchema('refresh')">重新检测</button><button :disabled="schema.currentScan.version===2" @click="schema.scanSchema('change')">模拟字段变化</button><button class="text" @click="schema.scanSchema('failed')">模拟采集失败</button></div>
+                  </template>
+                  <section v-if="schema.drift.length" class="drift-list" aria-label="结构变化影响">
+                    <div class="list-row" v-for="d in schema.drift" :key="d.column"><div><code>{{d.column}}</code> · {{d.detail}}<small>{{d.impact}}</small></div><span class="badge" :class="d.block?'bad':'warn'">{{d.block?'阻断新发布':'提醒'}}</span></div>
+                    <small>{{R.resolveRoute(model,obj.id).key==='sql'?'SQL 路由下，失效列阻断新发布和对应查询，不改走业务 API。':'仅核对草稿引用，不改运行版或业务 API。'}} 疑似改名须人工确认。</small>
+                  </section>
+                  <div class="row schema-fields"><strong>字段映射</strong><button v-if="!locked&&schema.canMaintain" :disabled="schema.currentScan.failed" class="primary" @click="schema.startSchema(obj.packageKey,obj)">{{schema.drift.length?'修复绑定':'编辑字段绑定'}}</button></div>
+                  <p class="mapping-lead">AI 建模选表后写入初始映射。这里按对象属性逐项核对是否绑对；一列只能对应一个属性。</p>
+                  <div class="mapping-table" role="table" aria-label="属性与物理列映射">
+                    <div class="mapping-head" role="row"><span>对象属性</span><span>物理列</span><span>状态</span></div>
+                    <div v-for="row in schema.mappingRows" :key="row.name" class="mapping-row" role="row">
+                      <div><strong>{{row.label}}</strong> <code>{{row.name}}</code><small>{{row.primary?'主键 · ':''}}{{row.required?'必填':'可选'}} · {{row.dataType}}</small></div>
+                      <div><code>{{row.column||'未绑定'}}</code><small v-if="row.type">{{row.type}}</small></div>
+                      <span class="badge" :class="row.status==='已映射'?'good':row.status==='未绑定'?'':'warn'">{{row.status}}</span>
+                    </div>
+                  </div>
+                  <div v-if="schema.unusedColumns.length" class="mapping-unused"><strong>表中未映射列</strong><small>可在编辑绑定时纳入为新属性，不会自动进入模型。</small><div v-for="column in schema.unusedColumns" :key="column.column" class="row bound-field"><code>{{column.column}}</code><span>{{column.label}} · {{column.type}}</span></div></div>
+                </template>
+                <template v-else>
+                  <p>尚未引用中台表。物理表映射由 AI 建模选表后写入；也可在此选表补全。不会读取业务行。</p>
+                  <div class="row schema-fields"><strong>字段映射</strong></div>
+                  <div class="mapping-table" role="table" aria-label="属性与物理列映射">
+                    <div class="mapping-head" role="row"><span>对象属性</span><span>物理列</span><span>状态</span></div>
+                    <div v-for="p in obj.properties" :key="p.name" class="mapping-row" role="row">
+                      <div><strong>{{p.label}}</strong> <code>{{p.name}}</code><small>{{p.name===obj.primaryKey?'主键 · ':''}}{{p.required?'必填':'可选'}} · {{p.dataType}}</small></div>
+                      <div><code>未绑定</code></div>
+                      <span class="badge">未引用</span>
+                    </div>
+                  </div>
+                  <button v-if="!locked&&schema.canMaintain" @click="schema.startSchema(obj.packageKey,obj)">为此对象选表</button>
+                </template>
+                <section class="api-line"><div class="row"><h3>实例路由</h3><span class="badge" :class="R.resolveRoute(model,obj.id).key==='sql'?'warn':'good'">{{R.resolveRoute(model,obj.id).route}}</span></div>
+                  <p>默认业务 API。可继承域默认，或覆盖为业务 API / 中台 SQL。选 SQL 时必须已绑定主键；平台按已发布映射拼接只读 SQL，页面不接受 SQL 输入。失败不换渠。写动作仍走业务 API。</p>
+                  <p v-if="R.resolveRoute(model,obj.id).inherited">当前继承 {{model.packages[obj.packageKey].label}} 默认路由。</p>
+                  <div class="bar" v-if="!locked&&schema.canMaintain">
+                    <label>对象覆盖<select :value="obj.queryRoute||''" aria-label="对象实例路由" @change="schema.setObjectRoute(obj,$event.target.value)"><option value="">继承域默认</option><option value="api">业务 API</option><option value="sql">中台 SQL</option></select></label>
+                  </div>
+                  <pre v-if="R.resolveRoute(model,obj.id).key==='sql'&&R.sqlPreview(obj)" class="sql-preview" aria-label="平台生成的只读 SQL">{{R.sqlPreview(obj)}}</pre>
+                  <small v-if="R.resolveRoute(model,obj.id).key==='sql'">以上语句由映射生成，只读预览，不可编辑或直接执行。</small>
+                </section>
+              </section>
+              <template v-if="tab==='关系'">
+                <div class="row"><h3>关联路径 · {{neighbors.length}}</h3><button v-if="!locked" @click="startLink(obj.id,obj.id)">＋ 新增关系</button></div>
+                <div v-for="l in neighbors" class="list-row"><button class="text" @click="select(l.id,origin)">{{l.label}} · {{l.cardinality}}</button><button @click="select(l.from===selected?l.to:l.from,origin)">{{l.from===selected?'→ '+find(l.to).label:'← '+find(l.from).label}}</button></div>
+                <p v-if="!neighbors.length">暂无入边或出边。</p>
+              </template>
+              <template v-if="tab==='规则'">
+                <div class="row"><h3>业务语义</h3><button v-if="!locked" @click="show('编辑语义',{...obj,aliases:obj.synonyms.join('、')})">编辑语义</button></div>
+                <p>同义词：{{obj.synonyms.join('、')||'无'}}</p><p>实现接口：<code>Identifiable</code>（内置只读 · 业务主键唯一且必填）。发布标识不可直接改名。</p>
+                <h3>形状约束 · SHACL <span class="badge">只读 · 派生</span></h3>
+                <p>由属性「必填 / 枚举」自动生成，发布前检查使用；原始 SHACL 片段在「导出结构」中下载。</p>
+                <p v-if="obj.properties.some(p=>p.required)">必填属性（{{obj.properties.filter(p=>p.required).length}}）：<code>{{obj.properties.filter(p=>p.required).map(p=>p.name).join('、')}}</code></p>
+                <p v-else>当前没有必填属性，形状约束为空。</p>
+                <h3>命名业务规则 · BusinessRule</h3><p>约束走 SHACL；业务判断登记为命名规则，发布后在运行时求值器执行并记录原因码，不在草稿写脚本。</p>
+                <button v-if="!locked" class="danger" @click="show('删除对象',obj)">删除对象</button>
+              </template>
+              <template v-if="tab==='动作'">
+                <div class="callout">函数只读即调即出；动作写必「预览 → 确认 → 提交」，L1 提交签发 confirmToken 二次校验。</div>
+                <div class="bar" v-if="!locked"><button @click="addCapability('function')">＋ 新增函数</button><button @click="addCapability('action')">＋ 新增动作</button></div>
+                <template v-if="functions.length||actions.length">
+                  <h3>只读函数 · Function <span class="badge">只读 · 无副作用</span></h3>
+                  <div class="list-row" v-for="f in functions" :key="f.id"><div><strong>{{f.label}}</strong><code>{{f.name}}</code><small>{{f.description}}</small></div><button @click="openAction('function',f)">▶ 调用</button><button v-if="!locked" class="text" @click="editCapability('function',f)">编辑</button><button v-if="!locked" class="text" @click="show('删除函数',f)">删除</button></div>
+                  <h3>受控动作 · L1 <span class="badge warn">预览后提交 · 需确认</span></h3>
+                  <div class="list-row" v-for="a in actions" :key="a.id"><div><strong>{{a.label}}</strong><code>{{a.name}}</code><small>{{a.description}} · {{a.risk}}</small></div><button class="primary" @click="openAction('action',a)">▶ 预览</button><button v-if="!locked" class="text" @click="editCapability('action',a)">编辑</button><button v-if="!locked" class="text" @click="show('删除动作',a)">删除</button></div>
+                </template>
+                <p v-else>通过 {{obj.primaryKey}} 标识对象。尚未登记函数或动作{{locked?'，引用对象只读':''}}。</p>
+                <button v-if="objectVerifyKey" @click="openVerification(objectVerifyKey)">在运行集合中验证 →</button>
+              </template>
+            </template>
+            <template v-else-if="link">
+              <small>关系类型 · {{link.id}}</small><h2>{{link.label}} <code>{{link.cardinality}}</code></h2>
+              <div class="bar"><button @click="select(link.from,origin)">{{find(link.from).label}}</button> → <button @click="select(link.to,origin)">{{find(link.to).label}}</button></div>
+              <h3>关系解析</h3><span class="badge">{{link.kind?link.kind+' / '+link.field:'仅定义 · 未绑定'}}</span>
+              <p v-if="['core:worksIn','itsm:assignedTo'].includes(link.id)">{{M.bound(model,link.id)?'已绑定样例键 · 仅供样例验证':'未就绪 · 检查端点、N:1 基数及键绑定'}}。真实处理人编码待联调。</p>
+              <p v-else>无真实验证证据，不作为线上可用承诺。</p>
+              <div class="bar" v-if="!locked"><button @click="show('编辑关系',link)">编辑关系</button><button class="danger" @click="show('删除关系',link)">删除关系</button></div>
+            </template>
+            <section v-else-if="packageDetail" class="domain-detail" aria-label="本体包详情">
+              <div class="row"><div><small>{{packageDetail.key==='core'?'共享本体 / CORE':'业务域 / DOMAIN'}}</small><h2 ref="packageHeading" tabindex="-1">{{packageDetail.label}} <code>{{packageDetail.key}}</code></h2></div><span class="badge" :class="M.isReleaseMember(packageDetail.key)?'good':'warn'">{{M.isReleaseMember(packageDetail.key)?'P1 联合成员':'隔离草稿 · 未运行'}}</span></div>
+              <dl class="domain-meta"><div><dt>维护方</dt><dd>{{packageDetail.maintainer}}</dd></div><div><dt>依赖</dt><dd><button v-if="packageDetail.imports.length" class="text" @click="openPackage('core')">主数据 Core ↗</button><span v-else>无上游包</span></dd></div><div><dt>结构</dt><dd>{{packageDetail.types.length}} 个对象 · {{packageDetail.links.length}} 条关系</dd></div></dl>
+              <p v-if="packageDetail.key!=='core'" class="domain-scope"><strong>业务范围</strong> · {{packageDetail.scope||'未填写'}}</p>
+              <div class="domain-scope"><strong>域默认实例路由</strong> · {{packageDetail.queryRoute==='sql'?'中台 SQL':'业务 API'}}
+                <label v-if="!readOnly&&schema.canMaintain"> <select :value="packageDetail.queryRoute||'api'" aria-label="域默认实例路由" @change="schema.setDomainRoute(packageDetail.key,$event.target.value)"><option value="api">业务 API</option><option value="sql">中台 SQL</option></select></label>
+              </div>
+              <div v-if="!readOnly" class="domain-next">
+                <h3>{{packageDetail.types.length?'继续维护本包':'给业务域添加第一个对象'}}</h3>
+                <p>{{packageDetail.types.length?'变更填入本包草稿，已运行的版本不受影响。':'可以手工定义，或进入 AI 建模用本地业务材料生成候选。'}}</p>
+                <div class="bar"><button @click="show('新增对象',{packageKey:packageDetail.key})">{{packageDetail.types.length?'新增对象':'手工建第一个对象'}}</button><button class="primary" @click="openAI(packageDetail.key)">用材料一键建模 →</button></div>
+              </div>
+              <template v-if="packageScenarios.length"><h3>运行场景 · {{active.id}}</h3><div class="list-row" v-for="[key,scene] in packageScenarios" :key="key"><div><strong>{{scene.label}}</strong><code>{{key}}</code><small>{{scene.intent}}</small></div><button @click="openVerification(key)">去验证</button></div></template>
+              <p v-else class="callout">新域只在此做草稿建模。本页不配置连接凭据、不加入 Core + ITSM 运行集合，也不会被 Harness 调用。</p>
+            </section>
+          </section>
+        </div>
+      </template>
+      <template v-else-if="page==='查询浏览'">
+        <div class="query-layout" :class="{'has-inspect':!!selectedInstance}">
+          <aside class="panel query-objects" aria-label="运行对象目录">
+            <small>RUNTIME / OBJECTS</small><h2>运行对象</h2><p>{{active.id}} · 只读快照</p>
+            <label class="query-object-search">搜索运行对象<input v-model="queryObjectSearch" aria-label="搜索运行对象" placeholder="名称或限定名" autocomplete="off"></label>
+            <section v-for="group in queryGroups" :key="group.key" class="query-group">
+              <h3>{{group.label}} <small>{{group.types.length}}</small></h3>
+              <button v-for="type in group.types" :key="type.id" :aria-pressed="queryType===type.id" @click="queryType=type.id"><i :class="packageMark(type.packageKey)"></i><span>{{type.label}}<small>{{type.id}}</small></span><b>{{routeShort(type.id)}}</b></button>
+            </section>
+            <p v-if="!queryGroups.length" class="query-tree-empty">没有匹配的运行对象</p>
+          </aside>
+          <section class="panel query-console">
+            <div class="row"><div><small>RUNTIME / READ ONLY</small><h2>{{selectedType?.label||'对象'}} · 实例查询</h2></div>
+              <div class="bar"><span class="badge" :class="queryRoute.key==='sql'?'warn':queryRoute.key==='none'?'':'good'">{{queryRoute.route}}</span><button type="button" @click="togglePreview">预览请求</button><button v-if="queryResult" type="button" @click="clearQuery">清空结果</button></div></div>
+            <form class="query-form" @submit.prevent="runQuery">
+              <label v-if="canQueryList">查询方式<select v-model="queryMode" aria-label="查询方式"><option value="exact">完整编码精确查询</option><option value="list">工单列表</option></select></label>
+              <p v-if="queryMode==='list'" class="list-scope">样例工单列表 · 最多 {{R.MAX_LIST_ROWS}} 条</p>
+              <label v-else class="query-term">实例查询条件<input v-model="queryTerm" aria-label="实例查询条件" placeholder="按对象业务编码查询" autocomplete="off"></label>
+              <button class="primary" type="submit">执行查询</button>
+            </form>
+            <div class="query-boundary"><label><input type="checkbox" v-model="apiDenied"> {{queryRoute.key==='sql'?'模拟中台 SQL 拒绝':'模拟 API 拒绝'}}</label><span>完整编码精确查询；列表最多 {{R.MAX_LIST_ROWS}} 条。失败不换渠，页面不提供 SQL 输入。</span></div>
+            <section v-if="queryPreview" class="query-preview" aria-label="请求预览">
+              <div class="row"><strong>{{queryPreview.title}}</strong><button type="button" class="text" @click="queryPreview=null">关闭</button></div>
+              <p>{{queryPreview.desc}}</p>
+              <pre class="sql-preview">{{queryPreview.code}}</pre>
+            </section>
+            <div v-if="queryResult" class="callout" :class="queryResult.ok?'good':'bad'" role="status"><strong>{{queryResult.channel}}</strong> · {{queryResult.message}}<small v-if="queryResult.asOf"><br>数据截至 {{queryResult.asOf}}</small><br><button class="text" @click="openAudit(queryResult.trace)">只读证据 {{queryResult.trace}} →</button></div>
+            <section v-if="queryResult&&queryResult.rows.length" class="query-results" aria-label="实例查询结果">
+              <div class="row"><h3>查询结果 · {{queryResult.rows.length}} 条</h3><span class="badge offline">合成实例</span><small>最多 {{R.MAX_LIST_ROWS}} 条 · 正式实现分页</small></div>
+              <div class="query-table-wrap">
+                <table class="query-table">
+                  <thead><tr><th v-for="col in queryColumns" :key="col.name">{{col.label}}</th><th>操作</th></tr></thead>
+                  <tbody>
+                    <tr v-for="item in queryResult.rows" :key="item.typeId+item.id" :class="{chosen:selectedInstance&&selectedInstance.id===item.id&&selectedInstance.typeId===item.typeId}" @click="selectQueryRow(item)">
+                      <td v-for="col in queryColumns" :key="col.name">{{item.values?.[col.name]??'—'}}</td>
+                      <td>
+                        <button type="button" class="text" @click.stop="selectQueryRow(item)">{{item.title}}</button>
+                        <button v-if="R.supported.has(item.typeId)" type="button" @click.stop="openGraph(item)">打开关系图谱</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div v-if="selectedInstance" class="tabs"><button :aria-pressed="instanceView==='table'" @click="instanceView='table'">属性表格</button><button v-if="canOpenGraph" :aria-pressed="instanceView==='path'" @click="instanceView='path'">关系路径</button><button v-if="canOpenGraph" :aria-pressed="instanceView==='graph'" @click="instanceView='graph'">实例图谱</button></div>
+              <dl v-if="selectedInstance&&instanceView==='table'" class="instance-fields"><div v-for="field in selectedInstance.fields" :key="field[0]"><dt>{{field[0]}}</dt><dd>{{field[1]}}</dd></div><div><dt>稳定标识</dt><dd><code>{{selectedInstance.id}}</code></dd></div></dl>
+              <template v-else-if="selectedInstance">
+                <div class="graph-limits"><label>展开跳数<select v-model.number="graphHops" aria-label="展开跳数"><option :value="1">1 跳</option><option :value="2">2 跳</option></select></label><span>从当前实例展开，每条关系最多 {{R.MAX_GRAPH_FANOUT}} 条，全图最多 {{R.MAX_GRAPH_NODES}} 个节点。</span><span v-if="instanceGraph.truncated" class="badge warn">截断 {{instanceGraph.truncated}} 条</span></div>
+                <p class="callout" :class="instanceGraph.reason==='resolved'?'good':'warn'">{{instanceGraph.message}}</p>
+                <ol v-if="instanceView==='path'" class="instance-path">
+                  <li v-if="!instanceGraph.edges.length&&instanceGraph.nodes[0]"><span>1</span><strong>{{instanceGraph.nodes[0].kind}} · {{instanceGraph.nodes[0].label}}</strong><code>{{instanceGraph.nodes[0].id}}</code></li>
+                  <li v-for="(edge,index) in instanceGraph.edges" :key="index"><span>{{index+1}}</span><strong>{{instanceGraph.nodes[edge.from].kind}} · {{instanceGraph.nodes[edge.from].label}} → {{instanceGraph.nodes[edge.to].kind}} · {{instanceGraph.nodes[edge.to].label}}</strong><code>{{edge.label}} · {{instanceGraph.nodes[edge.from].id}} → {{instanceGraph.nodes[edge.to].id}}</code></li>
+                </ol>
+                <div v-else class="graph-scroll" role="region" aria-label="图谱滚动区域" tabindex="0"><svg class="instance-graph" :view-box.camel="`0 0 ${instanceGraph.width||720} ${instanceGraph.height||200}`" :width="instanceGraph.width||720" :height="instanceGraph.height||200" role="img" aria-label="实例关系图谱">
+                  <defs><marker id="instance-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#6b84a6"/></marker></defs>
+                  <g v-for="(edge,index) in instanceGraph.edges" :key="index"><line :x1="instanceGraph.nodes[edge.from].x+65" :y1="instanceGraph.nodes[edge.from].y" :x2="instanceGraph.nodes[edge.to].x-65" :y2="instanceGraph.nodes[edge.to].y" marker-end="url(#instance-arrow)"/><text :x="(instanceGraph.nodes[edge.from].x+instanceGraph.nodes[edge.to].x)/2" :y="(instanceGraph.nodes[edge.from].y+instanceGraph.nodes[edge.to].y)/2-12">{{edge.label}}</text></g>
+                  <g v-for="node in instanceGraph.nodes" :key="node.typeId+node.id" class="instance-node" :class="{chosen:selectedInstance.typeId===node.typeId&&selectedInstance.id===node.id}" role="button" tabindex="0" :aria-label="node.kind+' '+node.label" :transform="`translate(${node.x} ${node.y})`" @click="selectGraphNode(node)" @keydown.enter="selectGraphNode(node)"><rect x="-65" y="-38" width="130" height="76" rx="12"/><text y="-7">{{node.kind}}</text><text class="node-value" y="18">{{node.label}}</text></g>
+                </svg></div>
+              </template>
+            </section>
+            <div v-else-if="!queryResult" class="empty query-empty">
+              <strong>{{selectedType?.label||'对象'}} · {{queryRoute.route}}</strong>
+              <p>输入完整业务编码后查询。图谱从查到的实例局部展开，不预装全量实例图。</p>
+              <div v-if="queryMode!=='list'" class="bar query-samples">
+                <button v-if="queryType==='itsm:Incident'" type="button" @click="fillSample('itsm:Incident','GZ00000086')">GZ00000086 · VPN 断开</button>
+                <button v-if="queryType==='itsm:Incident'" type="button" @click="fillSample('itsm:Incident','GZ00000087')">GZ00000087 · 缺码</button>
+                <button v-if="queryType==='core:Employee'" type="button" @click="fillSample('core:Employee','10002')">10002 · 李四</button>
+                <button v-if="queryType==='core:Organization'" type="button" @click="fillSample('core:Organization','ORG-02')">ORG-02 · 信息化部</button>
+              </div>
+            </div>
+          </section>
+          <aside v-if="selectedInstance" class="panel query-inspect" aria-label="实例检视">
+            <small>INSTANCE / READ ONLY</small>
+            <h2>{{selectedInstance.title}}</h2>
+            <p>{{selectedInstance.kind||selectedType?.label}} · <code>{{selectedInstance.id}}</code></p>
+            <span class="badge" :class="R.resolveRoute(active.model,selectedInstance.typeId).key==='sql'?'warn':'good'">{{R.resolveRoute(active.model,selectedInstance.typeId).route}}</span>
+            <p v-if="inspectNotice" class="callout warn" role="status">{{inspectNotice}}</p>
+            <span class="badge offline">合成实例</span>
+            <p v-if="selectedInstance.asOf" class="muted">数据截至 {{selectedInstance.asOf}}</p>
+            <h3>属性</h3>
+            <dl class="instance-fields inspect-fields"><div v-for="field in selectedInstance.fields" :key="field[0]"><dt>{{field[0]}}</dt><dd>{{field[1]}}</dd></div></dl>
+            <h3>关联对象</h3>
+            <div v-if="selectedInstance.related?.length" class="query-related">
+              <button v-for="item in selectedInstance.related" :key="item.label+item.typeId+item.id" type="button" @click="openRelated(item)"><small>{{item.label}}</small><strong>{{item.title}}</strong><code>{{item.id}}</code></button>
+            </div>
+            <p v-else class="muted">当前实例没有可继续打开的已配置关联对象。</p>
+            <p v-if="selectedInstance.relatedNotice" class="callout warn" role="status">{{selectedInstance.relatedNotice}}</p>
+            <button v-if="canOpenGraph" type="button" class="primary" @click="instanceView='graph'">在本图展开</button>
+          </aside>
+        </div>
+      </template>
+      <template v-else-if="page==='数据映射与路由'">
+        <section class="panel integration-panel">
+          <div class="row"><div><small>MAPPING / ROUTING</small><h2>数据映射与路由</h2><p>先看全局绑定和草稿路由，再跳回对象「数据来源」或包详情维护。中台表可只作建模依据；默认业务 API。本页只观察，不改路由、不输入 SQL。</p></div><span class="badge offline">全部离线模拟</span></div>
+          <div class="mapping-counts"><span class="badge good">业务 API {{routeCounts.api}}</span><span class="badge warn">中台 SQL {{routeCounts.sql}}</span><span class="badge">未配置 {{routeCounts.none}}</span><span v-if="routeCounts.pending" class="badge warn">待发布后生效 {{routeCounts.pending}}</span></div>
+          <div class="tabs integration-tabs"><button :aria-pressed="routeTab==='routes'" @click="routeTab='routes';closeRoutePreview()">对象路由</button><button :aria-label="schema.schemaAlerts.length?('源端变更，'+schema.schemaAlerts.length+' 项'):'源端变更'" :aria-pressed="routeTab==='drift'" @click="routeTab='drift'">源端变更<span v-if="schema.schemaAlerts.length" class="tab-count">{{schema.schemaAlerts.length}}</span></button><button :aria-pressed="routeTab==='logs'" @click="routeTab='logs'">调用记录</button><button :aria-pressed="routeTab==='connections'" @click="routeTab='connections'">连接登记</button></div>
+          <section v-if="routeTab==='routes'" class="mapping-layout" aria-label="对象路由清单">
+            <aside class="mapping-domains" aria-label="本体包默认路由">
+              <small>PACKAGES / DEFAULT ROUTE</small>
+              <button type="button" class="mapping-domain" aria-label="全部对象" :aria-pressed="routePkg==='all'" @click="routePkg='all'"><strong>全部对象</strong><small>{{draft.types.length}} 个对象</small></button>
+              <div v-for="item in domainRouteRows" :key="item.key" class="mapping-domain-wrap">
+                <button type="button" class="mapping-domain" :aria-label="item.label" :aria-pressed="routePkg===item.key" @click="routePkg=item.key"><strong>{{item.label}}</strong><small>{{item.count}} 个对象 · 默认 {{item.route}}{{item.isolated?' · 隔离草稿 · 未运行':''}}</small></button>
+                <button type="button" class="text" :aria-label="item.label+'包详情'" @click="maintainDomainRoute(item.key)">包详情</button>
+              </div>
+              <p>域默认路由在包详情维护。对象覆盖仍回「数据来源」。</p>
+            </aside>
+            <div class="mapping-main">
+              <div class="mapping-toolbar">
+                <div class="mapping-filters" role="group" aria-label="按草稿路由筛选">
+                  <button type="button" :aria-pressed="routeFilter==='all'" @click="routeFilter='all'">全部</button>
+                  <button type="button" :aria-pressed="routeFilter==='api'" @click="routeFilter='api'">业务 API</button>
+                  <button type="button" :aria-pressed="routeFilter==='sql'" @click="routeFilter='sql'">中台 SQL</button>
+                  <button type="button" :aria-pressed="routeFilter==='none'" @click="routeFilter='none'">未配置</button>
+                </div>
+                <label>搜索对象或表<input v-model="routeSearch" aria-label="搜索对象或表" placeholder="名称、限定名或表名" autocomplete="off"></label>
+              </div>
+              <section v-if="routePreview" class="route-preview" aria-label="草稿请求预览">
+                <div class="row"><strong>{{routePreview.title}}</strong><button type="button" class="text" @click="closeRoutePreview">关闭</button></div>
+                <p>{{routePreview.desc}}</p>
+                <pre class="sql-preview">{{routePreview.code}}</pre>
+              </section>
+              <div class="route-table-wrap">
+                <table class="route-table">
+                  <caption class="sr-only">对象路由清单，展示草稿绑定、草稿路由和与上线对照</caption>
+                  <thead><tr><th scope="col">对象 / 所属包</th><th scope="col">引用表</th><th scope="col">字段绑定</th><th scope="col">草稿路由</th><th scope="col">来源</th><th scope="col">与上线</th><th scope="col">操作</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in routeRows" :key="row.id" class="route-row">
+                      <td><strong>{{row.label}}</strong><code>{{row.id}}</code><small>{{row.pkgLabel}}</small></td>
+                      <td>{{row.table}}</td>
+                      <td><b>{{row.bound}} / {{row.total}}</b><small>{{row.state}}</small></td>
+                      <td><span class="badge" :class="row.routeKey==='api'?'good':row.routeKey==='sql'?'warn':''">{{row.route}}</span><small>{{row.freshness}}</small><small v-if="row.sqlGap">缺主键或承诺字段绑定，发布并上线后查询会停止</small></td>
+                      <td>{{row.source}}</td>
+                      <td><span class="badge" :class="row.alignment==='与上线一致'?'good':row.alignment==='待发布后生效'?'warn':'offline'">{{row.alignment}}</span><small>上线 · {{row.liveRoute}} · {{row.liveBound}} / {{row.total}}</small></td>
+                      <td class="route-actions"><button type="button" :aria-label="'预览 '+row.label+' 请求'" @click="previewRoute(row)">预览请求</button><button type="button" :aria-label="'查看 '+row.label+' 绑定'" @click="maintainRoute(row)">查看绑定</button></td>
+                    </tr>
+                    <tr v-if="referencedRouteRows.length" class="route-ref-head"><td colspan="7">以下为本包引用的外部对象，维护回权威包</td></tr>
+                    <tr v-for="row in referencedRouteRows" :key="'ref-'+row.id" class="route-row referenced">
+                      <td><strong>{{row.label}}</strong><code>{{row.id}}</code><small>引自 {{row.pkgLabel}}</small></td>
+                      <td>{{row.table}}</td>
+                      <td><b>{{row.bound}} / {{row.total}}</b><small>{{row.state}}</small></td>
+                      <td><span class="badge" :class="row.routeKey==='api'?'good':row.routeKey==='sql'?'warn':''">{{row.route}}</span><small>{{row.freshness}}</small><small v-if="row.sqlGap">缺主键或承诺字段绑定，发布并上线后查询会停止</small></td>
+                      <td>只读引用 · {{row.source}}</td>
+                      <td><span class="badge" :class="row.alignment==='与上线一致'?'good':row.alignment==='待发布后生效'?'warn':'offline'">{{row.alignment}}</span><small>上线 · {{row.liveRoute}} · {{row.liveBound}} / {{row.total}}</small></td>
+                      <td class="route-actions"><button type="button" :aria-label="'预览 '+row.label+' 请求'" @click="previewRoute(row)">预览请求</button><button type="button" :aria-label="'查看 '+row.label+' 主源'" @click="maintainRoute(row)">查看主源</button></td>
+                    </tr>
+                    <tr v-if="!routeRows.length&&!referencedRouteRows.length"><td colspan="7">没有匹配的对象。可清空搜索或改回「全部」筛选。</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="callout">字段绑定数只根据当前草稿的属性和 schema.fields 计算，不代表数据质量、覆盖率或实例已接通。改路由请到对象「数据来源」或包详情，本表不能直接改。查询浏览只读取当前上线路由。</p>
+            </div>
+          </section>
+          <section v-else-if="routeTab==='drift'" aria-label="源端变更">
+            <div v-if="schema.schemaAlerts.length" class="source-alert-grid">
+              <article v-for="a in schema.schemaAlerts" :key="a.id" class="source-alert-card">
+                <div class="row"><span class="badge" :class="a.block?'bad':'warn'">{{driftCard(a).badge}}</span><code>{{a.table}}</code></div>
+                <strong>{{draft.types.find(t=>t.id===a.id)?.label||a.id}}</strong>
+                <small>{{a.id}} · 草稿 {{driftCard(a).draftRoute}} · 上线 {{driftCard(a).liveRoute}} · {{a.issues.length}} 项变化</small>
+                <p>{{a.issues[0]?.detail||'请核对该表的列变化影响。'}}</p>
+                <p class="muted">{{driftCard(a).note}}</p>
+                <button type="button" @click="schema.locateSource(a.id)">去修复绑定</button>
+              </article>
+            </div>
+            <div v-else class="source-clear"><strong>当前没有待核对变化</strong><small>列变化不能靠标记已处理消除。仍走业务 API 的对象只核对接模依据；SQL 路由对象的失效列会阻断新发布和对应查询。</small></div>
+          </section>
+          <section v-else-if="routeTab==='logs'" aria-label="调用记录">
+            <div v-if="!callLogs.length" class="source-clear"><strong>还没有查询记录</strong><small>查询浏览后，可按渠道查看痕迹并跳转审计。</small></div>
+            <div v-else class="route-table-wrap">
+              <table class="route-table call-log-table">
+                <caption class="sr-only">查询浏览调用记录</caption>
+                <thead><tr><th scope="col">时间</th><th scope="col">对象</th><th scope="col">渠道</th><th scope="col">方式</th><th scope="col">结果</th><th scope="col">操作者</th><th scope="col">追踪号</th></tr></thead>
+                <tbody>
+                  <tr v-for="item in callLogs" :key="item.trace">
+                    <td>{{item.time}}</td>
+                    <td><strong>{{item.typeLabel}}</strong><code>{{item.typeId}}</code></td>
+                    <td>{{item.channel}}</td>
+                    <td>{{item.mode}}</td>
+                    <td><span class="badge" :class="item.result==='成功'?'good':'bad'">{{item.result}}</span><small>{{item.evidence}}</small></td>
+                    <td>{{item.actor}}</td>
+                    <td><button type="button" class="text" @click="openAudit(item.trace)">{{item.trace}}</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <div v-else class="connection-grid"><article v-for="item in R.connections" :key="item.id" class="connection-card"><div class="row"><code>{{item.id}}</code><span class="badge warn">{{item.status}}</span></div><h3>{{item.name}}</h3><p>{{item.kind}}</p><details><summary>查看登记范围</summary><p>{{item.scope}}</p><small>没有真实地址、凭据或连接测试；不显示“已连通”。</small></details></article></div>
+        </section>
+      </template>
+      <section v-else-if="page==='AI 建模'&&readOnly" class="panel">
+        <h2>AI 建模只在草稿中使用</h2><p>历史快照不包含材料、候选或隔离域。返回草稿可继续本次建模。</p>
+      </section>
+      <template v-else-if="page==='AI 建模'">
+        <section v-if="aiView==='list'" class="panel ai-task-list" aria-label="AI 建模任务">
+          <div class="row"><div><small>STUDIO / TASK LIST</small><h2>AI 建模任务</h2><p>新建或更新本体模型。物理表确认后一并绑定字段；本地文本只补充语义。生成后先审阅，确认才写草稿。</p></div>
+            <div class="bar"><button class="primary" :disabled="readOnly" @click="startNew">新建本体模型</button><button :disabled="readOnly" @click="startMerge()">更新本体模型</button></div></div>
+          <div class="tabs ai-list-filter" aria-label="任务筛选"><button type="button" :aria-pressed="listFilter==='all'" @click="listFilter='all'">全部 {{tasks.length}}</button><button type="button" :aria-pressed="listFilter==='new'" @click="listFilter='new'">新建</button><button type="button" :aria-pressed="listFilter==='merge'" @click="listFilter='merge'">更新</button></div>
+          <div v-if="!visibleTasks.length" class="empty ai-empty"><strong>还没有建模任务</strong><p>更新已有本体时先选目录物理表；新建业务域可从「新建本体模型」进入，再登记隔离草稿。</p></div>
+          <div v-else class="ai-task-table" role="table" aria-label="建模任务列表">
+            <div class="ai-task-head" role="row"><span>任务</span><span>类型</span><span>落地目标</span><span>候选</span><span>状态</span><span></span></div>
+            <div v-for="t in visibleTasks" :key="t.id" class="ai-task-row" role="row">
+              <div><strong>批次 #{{t.id}} · {{t.mode==='new'?'新建':'更新'}} {{aiPackages[t.pkg]?.label}}</strong><small>物理表 {{t.parts.tables}} · 文本 {{t.parts.files}} · r{{t.base}}</small></div>
+              <span class="badge" :class="t.mode==='new'?'warn':'good'">{{t.mode==='new'?'新建':'更新'}}</span>
+              <code>{{t.pkg}}</code>
+              <span>{{t.items.length}} 项</span>
+              <span>{{taskState(t)}}</span>
+              <button @click="openTask(t)">查看批次 #{{t.id}}</button>
+            </div>
+          </div>
+          <button v-if="tasks.length||hasSource||goal" type="button" class="text" @click="clearMaterials" title="不撤销已写入草稿的变更">清除材料和生成记录</button>
+        </section>
+        <template v-else>
+          <section class="panel workflow-banner">
+            <div><small>STUDIO / SOURCE TO MODEL</small><h2>{{taskMode==='new'?'新建本体模型':'更新本体模型'}}</h2><p>优先勾选中台物理表，再按需补充本地文本。表候选确认后写入对象、属性和物理引用；本地文本不自动绑列。</p></div>
+            <div class="bar"><button @click="showList">← 任务列表</button><ol class="progress-track"><li>准备材料</li><li :class="{reached:task}">集中审阅</li><li :class="{reached:grouped.some(g=>g.key==='accepted')}">确认入稿</li></ol></div>
+          </section>
+          <div class="split ai">
+            <section class="panel ai-source"><div class="row"><h2>准备材料</h2><span class="badge offline">离线提取</span></div>
+              <div class="target-control"><label>目标本体<select v-model="pkg" :disabled="readOnly"><option v-for="item in aiPackages" :key="item.key" :value="item.key">{{item.label}} · {{item.key}}</option></select></label><button class="domain-create" aria-label="新建业务域" :disabled="readOnly||aiLoading" @click="beginDomain">＋ 新建业务域</button></div>
+              <p v-if="taskMode==='new'" class="callout">新建任务写入隔离草稿。请先登记业务域，再选择该域可见的物理表或材料；不会加入 Core + ITSM 运行集合。</p>
+              <label>建模目标（选填）<input v-model="goal" maxlength="160" placeholder="例如：从请假制度识别申请单与申请人" autocomplete="off"></label>
+              <p v-if="!M.isReleaseMember(pkg)" class="callout">此包为隔离草稿。离线提取识别示例中的「对象 / 属性 / 关系」格式，可点下方「填入示例」后替换自己的业务术语。</p>
+              <div class="source-cards" aria-label="建模材料来源">
+                <button type="button" aria-label="数据中台物理表" title="数据中台物理表" :aria-pressed="sourceKind==='table'" @click="sourceKind='table'"><strong>数据中台物理表</strong><small>已选 {{selectedTables.length}} · 可选 {{availableTables.length}}</small></button>
+                <button type="button" aria-label="本地文件与文本" title="本地文件与文本" :aria-pressed="sourceKind==='file'" @click="sourceKind='file'"><strong>本地文件与文本</strong><small>{{material.trim()?'已填 '+material.trim().length+' 字符':'粘贴或上传'}}</small></button>
+              </div>
+              <section v-if="sourceKind==='table'" class="source-picker" aria-label="AI 物理表选择"><p>可一次选择多张目录表。确认写入后建立对象、属性和物理引用；只读元数据，不读业务行，也不开放 SQL。</p><label v-for="table in availableTables" :key="table.table" class="source-choice"><input type="checkbox" :value="table.table" v-model="selectedTables" :aria-label="'物理表 '+table.table+' · '+table.label"><span><strong>{{table.label}}</strong><code>{{table.table}}</code><small>S{{table.version}} · {{table.failed?'采集不完整':table.columns.length+' 个目录字段 · 不含业务行'}}</small></span></label><p v-if="!availableTables.length">此包没有可见的目录表。</p></section>
+              <template v-else>
+                <label>上传文本材料<input type="file" accept=".txt,.md,.csv,.sql" @change="loadMaterial" :disabled="readOnly" aria-label="上传文本材料"></label>
+                <small>可用业务制度、数据字典或 DDL；仅在本页读取 UTF-8 文本，不执行脚本。请用脱敏或合成材料。文本候选入稿后不会自动绑列。</small>
+                <label>业务材料<textarea v-model="material" @input="sourceName=''" rows="6" maxlength="12000" spellcheck="false" autocomplete="off" placeholder="粘贴业务材料，或使用示例"></textarea></label>
+                <small>{{sourceName || '文本输入'}} · {{material.length}} / 12000 字符</small>
+              </template>
+              <div class="ai-context" aria-label="本次输入摘要">
+                <strong>物理表 {{selectedTables.length}} · {{material.trim()?'1 份材料':'待填材料'}} → {{aiPackages[pkg].label}}草稿</strong>
+                <div class="selected-chips" v-if="selectedMaterialCount">
+                  <span class="selected-chip" v-for="t in selectedTableItems" :key="'table-'+t.table" :title="t.table"><span>{{t.label}}</span><button type="button" :aria-label="'移除物理表 '+t.table" @click="removeTable(t.table)">×</button></span>
+                  <span class="selected-chip" v-if="material.trim()"><span>{{sourceName||'粘贴文本'}} · {{material.trim().length}} 字符</span><button type="button" aria-label="移除文本材料" @click="removeTextMaterial">×</button></span>
+                </div>
+                <small v-if="selectedMaterialCount">点 × 移除单项；切换上方渠道不会清空已选材料。</small>
+                <small v-if="goal.trim()">建模目标仅作离线任务说明；所有候选集中审阅，不自动发布。</small>
+                <small v-else>生成前请核对已选材料。表结构候选与语义候选进入同一批次。</small>
+              </div>
+              <div class="bar footer"><button @click="fillExample" :disabled="readOnly">填入示例</button><button class="primary" :disabled="!hasSource||readOnly||aiLoading" @click="analyze">{{aiLoading?'正在读取…':'一键生成候选'}}</button></div>
+              <p v-if="aiError" class="callout bad" role="alert">{{aiError}}</p>
+              <details class="run-history" v-if="tasks.length"><summary>生成记录 · {{tasks.length}} 批（最多保留最近 12 批）</summary><button class="tree-item" v-for="t in tasks" :key="t.id" :aria-pressed="task?.id===t.id" @click="openTask(t)">批次 #{{t.id}} · {{aiPackages[t.pkg].label}}<small>{{t.items.length}} 项</small></button></details>
+              <button v-if="hasSource||goal||tasks.length||aiLoading" type="button" class="text" @click="clearMaterials" title="不撤销已写入草稿的变更">清除材料和生成记录</button>
+            </section>
+            <section class="panel review-board">
+              <div class="row"><h2>候选审阅</h2><code v-if="task">批次 #{{task.id}} · {{task.pkg}} · 生成于 r{{task.base}}</code></div>
+              <div v-if="!task" class="empty ai-empty"><strong>生成后按对象审阅候选</strong><p>物理表会同时给出语义候选和绑定候选。可展开原文与结构，预览差异后确认写入。</p></div>
+              <template v-else>
+                <div class="review-totals"><span><b>{{aiCounts.ready}}</b>可采纳</span><span><b>{{aiCounts.attention}}</b>需查看</span><span><b>{{selectedIds.length}}</b>已勾选</span></div>
+                <p class="ai-candidate-summary">对象 {{candidateCounts.objects}} · 属性 {{candidateCounts.properties}} · 关系 {{candidateCounts.links}}<template v-if="candidateCounts.binds"> · 绑定 {{candidateCounts.binds}}</template><template v-if="candidateCounts.aliases"> · 同义词 {{candidateCounts.aliases}}</template><small v-if="task.goal">本批次目标：{{task.goal}}</small></p>
+                <p v-if="isSourceChanged" class="callout warn">材料、目标本体或建模目标已改变。当前列表仍属于原批次；请重新生成或打开原批次。</p>
+                <p v-else-if="task.base!==revision" class="callout">草稿已更新，候选按当前草稿重新评估。最终预览以 r{{revision}} 为准。</p>
+                <p v-if="!task.items.length" class="callout warn">离线提取未匹配候选。可试用示例、补充业务术语与字段关系，或返回手工建模。</p>
+                <template v-else>
+                  <div class="bar review-tools" v-if="readyIds.length"><button @click="selectCandidates(readyIds)" :disabled="readOnly">选择全部可采纳</button><button @click="selectCandidates([])" :disabled="readOnly">清空选择</button><small>关系依赖的新对象须一并选中；绑定候选会写入表列引用。</small></div>
+                  <section v-for="group in objectGroups" :key="group.id" class="review-group">
+                    <h3>{{group.label}} · {{group.items.length}}</h3>
+                    <article v-for="c in group.items" :key="c.id" class="candidate">
+                      <div class="row"><label v-if="c.status==='ready'" class="candidate-label"><input type="checkbox" :checked="selectedIds.includes(c.id)" :disabled="readOnly" @change="toggleCandidate(c.id,$event.target.checked)"> {{c.label}}</label><strong v-else>{{c.label}}</strong>
+                        <span class="badge" :class="c.status==='ready'||c.status==='accepted'?'good':c.status==='blocked'?'bad':''">{{ {ready:'可采纳',blocked:'有冲突或缺依赖',existing:'已存在 · 可复用',accepted:'批次已写入草稿',excluded:'已排除'}[c.status] }}</span>
+                        <button v-if="c.status==='ready'||c.status==='blocked'" class="text" :disabled="readOnly" @click="reviewItems([c.id],'excluded')">排除</button>
+                        <button v-else-if="c.status==='excluded'" class="text" :disabled="readOnly" @click="reviewItems([c.id],'')">恢复待审</button></div>
+                      <p v-if="c.bind" class="candidate-bind">确认后绑定 <code>{{c.bind.table}}</code> / S{{c.bind.version}}，写入属性与物理列的一对一映射，不自动开放实例查询。</p>
+                      <div v-if="c.bind" class="mapping-table compact" role="table" :aria-label="c.bind.table+' 字段映射'">
+                        <div class="mapping-head" role="row"><span>对象属性</span><span>物理列</span><span>状态</span></div>
+                        <div v-for="row in schema.bindPreview(c.bind,task.pkg)" :key="row.name" class="mapping-row" role="row">
+                          <div><strong>{{row.label}}</strong> <code>{{row.name}}</code></div>
+                          <code>{{row.column||'未绑定'}}</code>
+                          <span class="badge" :class="row.status==='已映射'?'good':''">{{row.status}}</span>
+                        </div>
+                      </div>
+                      <p v-if="c.reason" class="candidate-warn">{{c.reason}}</p>
+                      <details><summary>原文依据与结构</summary><p><small>{{c.source}}</small></p><p>“{{c.quote}}”</p><pre>{{JSON.stringify(c.bind||c.data,null,2)}}</pre></details>
+                    </article>
+                  </section>
+                  <div class="bar footer review-commit"><small>核对差异后才可以确认，不影响运行集合。</small><button class="primary" :disabled="!canPreview" @click="previewSelected">预览所选变更</button></div>
+                  <button v-if="acceptedTarget" class="text" @click="openDraftElement(acceptedTarget)">查看已写入的本体 →</button>
+                </template>
+              </template>
+            </section>
+          </div>
+        </template>
+      </template>
+      <template v-else-if="page==='版本管理'">
+        <section class="panel workflow-banner release-banner"><div><small>STUDIO / VERSION</small><h2>草稿、当前上线、历史版本</h2><p>当前草稿 r{{revision}} · 当前上线 <code>v{{active.tag}}</code><template v-if="pendingLive"> · 已发布未上线 <code>v{{pendingLive.tag}}</code></template>。检查通过后可发布并上线；只看历史不会改草稿，也不会切线上。</p></div><ol class="progress-track"><li :class="{reached:!!releaseDelta.length||!!liveDelta.length||!!pendingLive}">看变更</li><li :class="{reached:report===publishRevision}">检查</li><li :class="{reached:!pendingLive&&!liveDelta.length&&report===publishRevision}">发布上线</li></ol></section>
+        <div class="version-shell">
+          <aside class="panel version-nav" aria-label="版本列表">
+            <button type="button" class="version-pick" :aria-pressed="!reviewedSet" @click="chooseReview()"><strong>当前草稿</strong><small>{{releaseDelta.length?releaseDelta.length+' 项待发布':'与最近发布一致'}} · 相对当前上线 {{liveDelta.length}} 项</small></button>
+            <p>已发布版本</p>
+            <button type="button" class="version-pick release-set" v-for="s in sets" :key="s.id" :aria-pressed="reviewedSet?.id===s.id" @click="chooseReview(s.id)"><span class="row"><strong>v{{s.tag}}</strong><span class="badge" :class="{good:s.id===active.id,warn:setRole(s)==='待上线'}">{{setRole(s)}}</span></span><small>{{s.id}} · {{s.delta?.length||0}} 项变更</small></button>
+          </aside>
+          <div class="version-main">
+            <section class="panel release-review" aria-label="变更审阅">
+              <div class="row"><div><small>{{reviewedSet?setRole(reviewedSet)+' · 只读':'当前草稿 · Core + ITSM'}}</small><h2 ref="releaseHeading" tabindex="-1">{{reviewedSet?setRole(reviewedSet)+' · v'+reviewedSet.tag:'本次待发布差异'}}</h2></div><span class="badge">{{reviewRows.length}} 项</span></div>
+              <p v-if="reviewBase">基线 {{reviewBase.id}} · v{{reviewBase.tag}} <template v-if="!reviewedSet">→ 候选 v{{nextTag}}</template></p><p v-else>初始快照 · 无可比较基线。</p>
+              <p v-if="!reviewedSet">相对当前上线 v{{active.tag}} 共 {{liveDelta.length}} 项。发布比较的是最近一次已发布快照，上线后查询和验证才会看到新版本。</p>
+              <template v-if="reviewedSet"><p>发布说明：{{reviewedSet.notes.join('；')}}</p><div class="bar"><button @click="chooseReview()">返回待发布差异</button><button @click="switchView(reviewedSet);go('本体模型')">查看只读模型</button><button @click="copyHistory(reviewedSet)">恢复到草稿</button><button @click="openSetAudit(reviewedSet.id)">按集合查审计</button><button v-if="reviewedSet.id!==active.id" class="primary" @click="show('切换运行集合',{id:reviewedSet.id})">{{setRole(reviewedSet)==='待上线'?'上线此版本':'切回上线'}}</button></div></template>
+              <p v-else-if="sandboxChanges.length" class="callout">可撤销的隔离域变更 · {{sandboxChanges.length}} 项，不进入 Core + ITSM 发布。</p>
+              <p v-else-if="pendingLive&&!releaseDelta.length" class="callout">v{{pendingLive.tag}} 已发布，尚未上线。当前查询和业务验证仍使用 v{{active.tag}}。</p>
+              <label v-if="reviewRows.length" class="release-filter">变更类型<select v-model="operationFilter"><option value="">全部</option><option>新增</option><option>修改</option><option>删除</option></select></label>
+              <p v-if="!reviewRows.length" class="callout">{{reviewedSet?'无记录的变更明细':'暂无待发布变更'}}</p><p v-else-if="!reviewGroups.length" class="callout">无匹配变更</p>
+              <section v-for="group in reviewGroups" :key="group.key" class="release-group">
+                <h3><i :class="packageMark(group.key)"></i>{{M.packages[group.key]}} · {{group.rows.length}} 项</h3>
+                <details v-for="(item,index) in group.rows" :key="(reviewedSet?.id||'draft')+'-'+item.id" class="release-entry" :open="index===0">
+                  <summary><span class="badge" :class="{good:item.operation==='新增',bad:item.operation==='删除'}">{{item.operation}}</span> {{item.kind}} · {{item.label}} <code>{{item.id}}</code></summary>
+                  <dl class="release-values" aria-label="字段前后值">
+                    <div v-for="field in item.fields" :key="(field.name||'')+'-'+field.key"><dt><code v-if="field.name">{{field.name}} · </code>{{field.label}}</dt><dd><span><small>旧值</small>{{displayValue(field.before)}}</span><span><small>新值</small>{{displayValue(field.after)}}</span></dd></div>
+                  </dl>
+                  <p v-if="item.references?.length">联合范围跨域引用：<code v-for="l in item.references" :key="l.id">{{l.id}} · {{l.label}}　</code></p>
+                  <button class="text" @click="locateReview(item)">{{item.operation==='删除'?'定位原定义':reviewedSet?'定位已发布定义':'定位草稿定义'}}</button>
+                </details>
+              </section>
+              <details v-if="!reviewedSet&&changes.length" class="release-log"><summary>草稿操作记录 · {{changes.length}} 项</summary><div class="list-row" v-for="(c,i) in changes" :key="i"><span>{{c.title}}</span><small>{{c.release?(c.sandbox?'含隔离部分':'联合成员'):'隔离草稿'}}</small></div></details>
+              <div v-if="!reviewedSet" class="bar footer"><button @click="switchView(null);revert()" :disabled="!changes.length">撤销最近变更</button><small>按操作顺序恢复草稿，不改变当前上线版本。</small></div>
+            </section>
+            <section v-if="!reviewedSet" class="panel" aria-label="候选分项检查"><div class="row"><h2>{{pendingLive&&!releaseDelta.length?'待上线 · v'+pendingLive.tag:'发布前检查 · v'+nextTag}}</h2><span class="badge">草稿 r{{revision}}</span></div>
+              <p v-if="pendingLive&&!releaseDelta.length">快照已保存，当前上线仍是 v{{active.tag}}。到左侧选择该版本后点「上线此版本」；查询和业务验证仍使用当前上线版本。</p>
+              <p v-else>只检查 Core + ITSM；此处不执行生产编译或 SHACL 引擎。</p>
+              <template v-if="!(pendingLive&&!releaseDelta.length)">
+              <details class="quality-rules" open><summary>检查范围</summary><p>离线分项检查覆盖必需对象、主键必填、关系端点和关键基数、结构引用及故障单能力。名称、属性类型等在编辑和导入时校验；现场编译与真实接口不在本页验收。</p></details>
+              <div class="callout" :class="{bad:report&&M.blocked(gates)}">{{!report?'请执行当前草稿的分项检查。修改或撤销联合成员后需重新检查。':M.blocked(gates)?'存在阻断项，不能发布。':releaseDelta.length?'样例检查通过，可发布并上线。':'样例检查通过，净结构未变。'}}</div>
+              <div v-if="report" class="bar"><button v-for="a in schema.schemaAlerts.filter(a=>M.isReleaseMember(a.pkg))" class="text" @click="schema.locateSource(a.id)">核对 {{a.table}} →</button></div>
+              <div class="list-row" v-for="c in gates" :key="c.key"><div>{{c.label}} <code>{{c.key}}</code><small v-if="report&&c.reason">{{c.reason}}</small><div v-if="report&&c.status==='fail'&&c.key==='relation_binding'" class="bar"><button v-for="l in gateLocations" :key="l.id" class="text" @click="locateGate(l)">定位{{l.label}}{{l.missing?'原定义':''}}</button></div></div><span class="badge" :class="report?c.status:''">{{report?statusNames[c.status]:'待检查'}}</span></div>
+              <p class="callout">检查通过后，用页面上方的「发布并上线」。若要先冻结版本、稍后再切线上，用「只发布，暂不上线」。</p>
+              </template>
+            </section>
+          </div>
+        </div>
+      </template>
+      <template v-else-if="page==='业务验证'">
+        <div class="validation">
+        <section class="panel verify-rail" aria-label="验证范围"><small>LIVE / DOMAINS</small><h2>选择业务域</h2>
+          <div class="domain-select"><button v-for="pkg in liveVerifyDomains" :key="pkg.key" type="button" :aria-label="pkg.label" :aria-pressed="domain===pkg.key" @click="selectVerifyDomain(pkg.key)"><strong>{{pkg.label}}</strong><small>{{pkg.count}} 项能力 · 已上线</small></button></div>
+          <h3>本域能力</h3>
+          <div class="scenario-select"><button v-for="[key,item] in domainScenarios" :key="key" :aria-pressed="scenario===key" @click="scenario=key">{{item.label}}</button></div>
+          <p>{{scene.intent}}</p><code>{{scenario}}</code>
+          <div class="case-list"><h3>快捷用例</h3><div v-for="[label,text,expected] in scene.examples" :key="label" class="space"><button @click="ask(text,true)">{{label}}</button><small>预期：{{expected}}</small></div></div>
+          <p class="callout">仅使用当前运行集合，不读草稿。隔离域不上线，不出现在本页。切换业务域或能力会取消当前待确认操作。</p>
+        </section>
+        <section class="panel chat">
+          <div class="row"><h2>{{scene.label}} <small> / {{M.packages[domain]}} · {{person.label}}</small></h2><span class="badge offline">离线样例</span><code>{{active.id}} · v{{active.tag}}</code></div>
+          <div class="log" ref="log" aria-live="polite">
+            <div class="empty" v-if="!messages.length"><h2>{{domain==='itsm'?'查一张单，或描述遇到的问题':'按业务编码查询员工和组织'}}</h2><p>每条回复可展开查看所用对象、版本和执行依据。</p></div>
+            <article v-for="m in messages" :key="m.trace"><div class="question">{{m.question}}</div>
+              <div class="answer"><small>{{M.packages[m.domain]}} · {{m.outcome==='executed'?'仅修改本页模拟数据':'未写入'}} · {{m.time}}</small><strong>{{m.answer}}</strong>
+                <details><summary>执行依据 · {{m.fn}}</summary><p>对象 / 证据：{{m.evidence}}<br>规则与路径：{{m.rule||'无额外条件'}}<br>来源：离线样例 · {{m.set}} · {{m.trace}}<br>场景：{{m.scenario}}</p><p v-for="s in m.steps">{{s.join(' / ')}}</p><button class="text" @click="openAudit(m.trace)">查找此记录</button></details></div>
+            </article>
+          </div>
+          <form v-if="draftReport" class="action-box" @submit.prevent="prepare('create',draftReport)"><b>报障 · 报告人 {{person.code}}</b><small>快捷示例已预填，可编辑；请勿填写真实信息。</small>
+            <input v-model="draftReport.title" aria-label="标题" placeholder="标题" maxlength="160"><textarea v-model="draftReport.description" rows="2" aria-label="描述" placeholder="故障描述" maxlength="2000"></textarea>
+            <input v-model="draftReport.contact" aria-label="联系方式" placeholder="联系方式（虚构电话或邮箱）" maxlength="120"><div class="bar"><button type="button" @click="cancel">取消</button><button class="primary">预览建单</button></div>
+          </form>
+          <div v-if="preview" class="action-box"><b>L1 · {{preview.kind==='create'?'本人建单':'催办原单'}} / {{preview.set}}</b><p>人员编码 {{preview.code}} · {{preview.payload.no||preview.payload.title}}<br>{{preview.payload.description}} {{preview.payload.contact}}</p><small v-if="previewStale" class="warn callout">预览已失效：运行集合曾切换。请重新预览。</small><small v-else>10 分钟内有效 · 只更改本地样例，不写真实系统</small>
+            <div class="bar"><button @click="cancel">取消</button><button v-if="previewStale" class="primary" @click="rePreview">重新预览</button><button v-else class="primary" @click="submit">确认模拟提交</button></div>
+          </div>
+          <form class="compose" @submit.prevent="ask(prompt)"><input v-model="prompt" aria-label="业务问题" placeholder="输入业务问题，或输入“取消”结束预览" maxlength="500"><button class="primary" :disabled="!prompt.trim()">发送</button></form>
+        </section>
+      </div>
+      </template>
+      <template v-else-if="page==='操作审计'">
+        <section class="panel audit-panel">
+          <div class="row"><div><small>GOVERNANCE / TRACE</small><h2>从执行结果定位到证据</h2></div><span class="badge offline">本次离线会话</span></div>
+          <div class="tabs"><button v-for="(label,key) in auditCategories" :key="key" :aria-pressed="auditCategory===key" @click="chooseAudit(key)">{{label}}</button></div>
+          <div class="audit-filters"><label>筛选记录<input v-model="filter" type="search" placeholder="对象 / 场景 / 集合 / 追踪号" aria-label="筛选审计" @input="auditRecord=null"></label><label>执行结果<select v-model="outcome" aria-label="结果" @change="auditRecord=null"><option value="">所有结果</option><option v-for="v in outcomes" :key="v">{{v}}</option></select></label><button @click="chooseAudit(auditCategory)">重置筛选</button></div>
+          <p>当前 {{rows.length}} 条。只读，不记录联系方式或确认凭据；executed 仅指模拟执行。</p>
+          <div class="list-row audit-line" v-for="r in rows" :key="r.trace"><div><strong>{{r.fn}}</strong><small>{{r.time}} · {{r.actor}} · {{r.evidence}}</small></div><code>{{r.targetSet||r.set}} / {{r.trace}}</code><span class="badge" :class="{bad:['blocked','rejected'].includes(r.outcome)}">{{r.outcome}}</span><button class="text" @click="auditRecord=r">查看详情</button></div>
+          <p class="empty" v-if="!rows.length">该类没有匹配的记录。可重置筛选，或完成一次验证及治理操作。</p>
+          <section v-if="auditRecord" class="callout" aria-label="审计详情"><div class="row"><strong>执行详情 {{auditRecord.trace}}</strong><button @click="auditRecord=null">关闭详情</button></div><p>{{auditRecord.fn}} · {{auditRecord.outcome}}<br>当时运行集合 {{auditRecord.set}}<br>{{auditRecord.targetSet?'目标集合 '+auditRecord.targetSet:auditRecord.scenario?'场景 '+auditRecord.scenario:'治理事件'}}<br>{{auditRecord.evidence}}</p><p v-if="auditRecord.rule">规则与理由：{{auditRecord.rule}}</p></section>
+        </section>
+      </template>
+    </main>
+  </div>
+  <dialog ref="modal" :class="{sheet:mode==='查看实例','schema-dialog':mode==='编辑字段绑定'}" aria-labelledby="dialog-title" @cancel="resetModal">
+    <div class="row"><h2 id="dialog-title">{{mode}}</h2><button @click="close" aria-label="关闭">×</button></div>
+    <form v-if="mode==='编辑字段绑定'" @submit.prevent="staged?confirmChange():schema.previewSchema()">
+      <div class="row source-title"><div>目标 · <strong>{{draft.packages[schema.plan.pkg].label}}</strong> / 草稿 r{{revision}}</div><span class="badge">离线样例 · 只读表结构</span></div>
+      <div v-if="!staged" class="schema-grid">
+        <section class="catalog-picker" aria-label="中台目录">
+          <strong>01　目录表</strong><small>样例中台 · {{M.isReleaseMember(schema.plan.pkg)?'标准层':'隔离演示区'}}</small>
+          <details class="catalog-scope"><summary>查看连接范围</summary>
+            <small>sample / META-01<br>数据目录 · 仅元数据<br>维护方 · {{draft.packages[schema.plan.pkg].maintainer}}</small>
+            <small>目录表 <code v-for="entry in schema.S.tables(schema.plan.pkg)" :key="entry.table">{{entry.table}}</code></small>
+            <small>业务行读取 · 禁止<br>写入与改表 · 禁止<br>实例连接 · 不共用</small>
+          </details>
+          <input type="search" v-model="schema.search" placeholder="搜索表名或注释" aria-label="搜索中台表">
+          <button type="button" v-for="t in schema.available" :aria-label="t.label+' '+t.table" :aria-pressed="schema.plan.table===t.table" @click="schema.pickTable(schema.plan.pkg,t.table,form.target)">{{t.label}}<small>{{t.table}}</small></button>
+          <p v-if="!schema.available.length">未找到可选表。已选表保留。</p>
+          <small>仅列出目录元数据，不提供数据行或 SQL 输入。</small>
+        </section>
+        <section class="schema-match" aria-label="字段匹配">
+          <div v-if="schema.planFailed" class="callout bad">上次采集不完整，无法确认绑定。<button type="button" @click="schema.retryCatalog">重试采集</button></div>
+          <div class="row"><strong>02　{{schema.plan.table}} / S{{schema.plan.version}}</strong><span class="badge">{{schema.selectedObject?'更新已有对象':'新建对象'}}</span></div>
+          <div class="schema-pair"><label>对象名称<input v-model.trim="schema.plan.label" maxlength="24" required :readonly="!!form.target"></label><label>发布标识<input v-model.trim="schema.plan.localName" maxlength="64" required :readonly="!!form.target"></label></div>
+          <template v-if="schema.selectedObject">
+            <div class="row"><strong>03　属性与物理列</strong><small>按对象属性逐项选择物理列 · 主键必选 · 一列只能绑一次</small></div>
+            <div class="mapping-table edit" role="table" aria-label="编辑属性与物理列映射">
+              <div class="mapping-head" role="row"><span>对象属性</span><span>物理列</span><span>说明</span></div>
+              <div v-for="row in schema.plan.mappings" :key="row.name" class="mapping-row" role="row">
+                <div><strong>{{row.label}}</strong> <code>{{row.name}}</code><small>{{row.primary?'主键 · ':''}}{{row.required?'必填':'可选'}}</small></div>
+                <select :value="row.column" :aria-label="row.name+' 对应物理列'" :disabled="schema.planFailed" @change="schema.setMapping(row.name,$event.target.value)">
+                  <option value="" :disabled="row.primary">（未绑定）</option>
+                  <option v-for="column in schema.source.columns" :key="column.column" :value="column.column">{{column.column}} · {{column.type}}</option>
+                </select>
+                <small>{{row.stale?'原列已失效，请重选':row.column?'核对是否绑对':'未绑定'}}</small>
+              </div>
+            </div>
+            <div v-if="schema.plan.extras.length" class="mapping-unused">
+              <strong>表中未映射列</strong>
+              <label v-for="extra in schema.plan.extras" :key="extra.column" class="source-choice"><input type="checkbox" :aria-label="'选择 '+extra.column" v-model="extra.selected" :disabled="schema.planFailed||schema.plan.mappings.some(row=>row.name===extra.name)"><span><code>{{extra.column}}</code><small v-if="schema.plan.mappings.some(row=>row.name===extra.name)">对应已有属性 {{extra.name}}，请在上方改绑，不要新建属性</small><small v-else>纳入为新属性 {{extra.name}} · {{extra.type}}</small></span></label>
+            </div>
+            <small>疑似改名须人工确认后改绑到原属性。不会自动消警，也不会自动开放实例查询。</small>
+          </template>
+          <template v-else>
+            <div class="row"><strong>03　字段与属性</strong><small>已选 {{schema.chosen.length}} / {{schema.plan.fields.length}} · 主键必选</small></div>
+            <div v-for="f in schema.plan.fields" :key="schema.plan.table+f.column" class="schema-mapping" :class="{excluded:!f.selected}">
+              <label><input type="checkbox" :aria-label="'选择 '+f.column" v-model="f.selected" :disabled="f.primary"><span><code>{{f.column}}</code><small>{{f.primary?'主键 · ':''}}{{f.type}} · {{f.label}}</small></span></label>
+              <span aria-hidden="true">→</span>
+              <input :aria-label="f.column+' 对应属性'" v-model.trim="f.name" :disabled="!f.selected" maxlength="64" required>
+              <small>{{!f.selected?'跳过':'新增属性'}} · {{schema.S.dataType(f)}}</small>
+            </div>
+            <small>按列名与注释推荐。新增列可跳过。不会更改原属性语义，也不会自动开放实例查询。</small>
+          </template>
+        </section>
+      </div>
+      <section v-else aria-label="审阅表结构绑定">
+        <h3>{{staged.title}}</h3><p>保留原对象定义与关系。仅将以下映射及新增属性写入本次草稿，实例查询不变。</p>
+        <div class="list-row" v-for="f in schema.schemaDelta" :key="f.name"><div><strong>{{f.name}}</strong><small>{{f.before}} → {{f.after}}</small></div><span class="badge">{{f.added?'新增属性':f.before===f.after?'保留':'更新绑定'}}</span></div>
+      </section>
+      <p v-if="error" role="alert" class="bad callout">{{error}}</p>
+      <div class="bar footer"><button type="button" @click="close">取消</button><button v-if="staged" type="button" @click="staged=null;error=''">返回调整</button><button class="primary">{{staged?'确认写入草稿':'预览绑定'}}</button></div>
+    </form>
+    <template v-else-if="mode==='查看实例'&&obj">
+      <p>{{obj.label}} / {{viewing?.id||'草稿 r'+revision}} · 样例数据，不代表真实接口已接通。</p>
+      <div v-if="R.resolveRoute(model,obj.id).key!=='none'" class="schema-hint">来源 · {{R.resolveRoute(model,obj.id).route}} 样例<small>{{R.resolveRoute(model,obj.id).key==='sql'?'按已发布映射读取中台合成样例，并标明数据截至时间。':'按业务 API 读取。拒绝或失败不改走其他渠道。'}} 草稿路由需发布并上线后，查询浏览才使用。</small></div>
+      <template v-if="obj.id===incident"><label>故障单号<select v-model="sampleNo"><option v-for="(t,n) in M.tickets" :value="n">{{n}} · {{t.title}}</option></select></label>
+        <h3>实例属性</h3><p>{{M.tickets[sampleNo].status}} · 处理人显示名 {{M.tickets[sampleNo].name}}</p>
+        <h3>关系路径</h3><code>assignedTo → worksIn</code>
+        <div v-for="([name,value,code],i) in resolved.steps" class="hop"><span>{{i+1}}</span><div>{{name}} · {{value}}<small>{{code}} / {{i?'Core 主数据':'ITSM 故障单'}}样例</small></div></div>
+        <div class="callout" :class="resolved.steps.length?'good':'warn'">{{resolved.message}}</div><code>sample / {{resolved.reason}} / {{sampleNo}}</code>
+        <div class="bar footer"><button @click="close();tab='关系'">检查关系</button><button class="primary" @click="close();openVerification('itsm-ops-inquire')">去运行版验证</button></div>
+      </template>
+      <template v-else-if="obj.id==='core:Employee'"><label>人员编码<select v-model="sampleCode"><option v-for="p in M.staff">{{p.code}}</option></select></label><p>{{staff.name}} · {{staff.code}}</p><p>{{M.bound(model,'core:worksIn')?'任职于 '+M.departments[staff.dept]+' / '+staff.dept:'任职于未绑定'}}</p></template>
+      <template v-else-if="obj.id==='core:Organization'"><label>组织编码<select v-model="sampleOrg"><option v-for="(label,id) in M.departments">{{id}}</option></select></label><p>{{M.departments[sampleOrg]}}</p></template>
+      <p v-else>仅有语义定义，暂未提供实例样例。</p>
+    </template>
+    <template v-else-if="mode==='导出结构'"><p>仅导出样例结构，不含实例和可执行绑定。OWL 与 SHACL 为派生片段。</p><select v-model="format" aria-label="格式"><option value="model">结构 JSON</option><option value="owl">OWL · 只读</option><option value="shacl">SHACL · 只读</option></select><pre>{{exported}}</pre><button class="primary" @click="download">下载</button></template>
+    <template v-else-if="mode==='动作操作'">
+      <header><h3 id="dialog-title">{{form.kind==='function'?'只读函数 · 调用结果':'受控动作 · L1'}}</h3></header>
+      <p><code>{{form.name}}</code> · {{form.label}}</p><small>{{form.desc}}</small>
+      <template v-if="form.stage==='preview'">
+        <p class="callout">仅预览 · 不写源系统，不产生副作用；提交后服务端按预览入参重新校验 Guard。</p>
+        <h4>前置校验 · Guard</h4>
+        <ul><li v-for="g in form.guard" :key="g[0]">{{g[0]}} <span class="badge good">{{g[1]}}</span></li></ul>
+        <h4>入参</h4>
+        <ul><li v-for="p in form.params" :key="p[0]"><code>{{p[0]}}</code> {{p[1]}} · {{p[2]}}</li></ul>
+        <div class="bar footer"><button type="button" @click="close">取消</button><button type="button" class="primary" @click="submitPreview">提交</button></div>
+      </template>
+      <template v-else-if="form.stage==='confirm'">
+        <p class="callout">将执行真实写操作。提交后签发 <code>confirmToken</code>，绑定本次会话、本人与预览入参，重新校验后落库并审计。</p>
+        <div class="bar footer"><button type="button" @click="form.stage='preview'">返回预览</button><button type="button" class="primary" @click="confirmAction">确认提交</button></div>
+      </template>
+      <template v-else>
+        <p class="callout">{{form.result || '已提交 · confirmToken '+form.token+' 已签发 · 已写入审计'}}</p>
+        <div class="bar footer"><button class="primary" @click="close">完成</button></div>
+      </template>
+    </template>
+    <form v-else-if="mode" @submit.prevent="mode==='新建业务域'?saveDomain():save()">
+      <template v-if="mode==='新建业务域'">
+        <p>创建一个独立的本体草稿。它不会连接业务系统、发布或加入运行集合。</p>
+        <label>业务域名称<input required v-model="form.label" maxlength="24" placeholder="例如：OA 请假域" spellcheck="false" autofocus></label>
+        <label>包键<input required v-model="form.key" maxlength="32" placeholder="例如：oa" spellcheck="false" autocomplete="off"></label>
+        <small>以小写字母开头，可用小写字母、数字和下划线。创建后用作稳定标识。</small>
+        <label>维护方<input required v-model="form.maintainer" maxlength="32" placeholder="例如：人事建模组" spellcheck="false"></label>
+        <label>业务范围（选填）<input v-model="form.scope" maxlength="120" placeholder="例如：员工请假与审批，不含考勤结算" spellcheck="false"></label>
+        <div class="callout"><b>依赖：主数据 Core</b><br>本包引用 Core 的员工与组织，不复制定义。</div>
+      </template>
+      <template v-else-if="mode==='导入结构'"><p>样例结构 JSON · 仅增量合并到已有包，不能隐式创建业务域。最大 512 KiB；冲突整批拒绝。</p><input type="file" accept=".json" @change="loadFile" aria-label="上传结构"><textarea rows="7" v-model="fileText" placeholder="或粘贴结构 JSON" aria-label="结构 JSON"></textarea><small v-if="loading">读取本地文件中…</small></template>
+      <template v-else-if="mode==='确认联合发布'||mode==='确认发布并上线'">
+        <p v-if="mode==='确认发布并上线'">将已检查的 Core 与 ITSM 草稿冻结为 <strong>v{{form.tag}}</strong>，并切换当前上线版本。切换失败时继续使用 v{{active.tag}}。</p>
+        <p v-else>将已检查的 Core 与 ITSM 草稿一起冻结为 <strong>v{{form.tag}}</strong>。确认后只保存版本，当前上线仍是 v{{active.tag}}。</p>
+        <div class="list-row" v-for="key in ['core','itsm']" :key="key"><strong>{{M.packages[key]}}</strong><code>{{key}} · 草稿 r{{form.base}}</code></div>
+        <h3>本次待发布变更</h3><p>基线 {{releaseBase.id}} · v{{releaseBase.tag}}。此处仅列联合成员的净差异；快照包含完整的 Core 与 ITSM。</p>
+        <ul><li v-for="item in releaseDelta" :key="item.id">{{item.operation}} · {{item.label}} <code>{{item.id}}</code></li></ul>
+        <p class="callout">{{mode==='确认发布并上线'?'上线前会再检查制品。失败不改当前上线版本。':'当前上线 v'+active.tag+' 不变。之后可在左侧待上线版本中上线。'}}</p>
+      </template>
+      <template v-else-if="mode==='恢复到草稿'">
+        <p>历史快照只读，不会被覆盖。将 v{{form.tag}} 的 Core + ITSM 恢复到当前草稿，保留现有隔离域。</p>
+        <div class="callout warn">只替换草稿中的联合成员；净差异可能包含删除。确认后可撤销，不会切换当前上线版本；后续发布仍须重新检查。</div>
+      </template>
+      <template v-else-if="mode==='切换运行集合'">
+        <p>当前上线 v{{active.tag}} → v{{sets.find(s=>s.id===form.id)?.tag}} · 仅在检查通过时同时切换 Core 和 ITSM，未使用的旧预览随之失效。</p>
+        <label><input type="checkbox" v-model="form.missingArtifact"> 模拟制品缺失</label>
+        <small>用于演示整组切换的失败路径，不检索真实制品。</small>
+      </template>
+      <p v-else-if="mode.startsWith('删除')">从草稿删除「{{form.label}}」？关联引用将一并重新校验。</p>
+      <template v-else-if="mode!=='采纳候选'&&!staged">
+        <label v-if="mode==='新增对象'||mode==='新增关系'">发布标识<input required v-model="form.localName" maxlength="64" placeholder="英文 localName"></label>
+        <label v-if="mode.includes('属性')">属性标识<input required v-model="form.name" :readonly="mode==='编辑属性'" maxlength="64"></label>
+        <label>显示名<input required v-model="form.label" maxlength="24"></label>
+        <template v-if="mode.includes('函数')||mode.includes('动作')">
+          <label>能力标识<input required v-model="form.name" :readonly="mode.startsWith('编辑')" maxlength="64" placeholder="英文 snake_case"></label>
+          <label>描述<textarea v-model="form.description" maxlength="300"></textarea></label>
+          <label>绑定对象<input v-model="form.target" readonly></label>
+          <label>参数<textarea v-model="form.paramsText" rows="3" placeholder="每行一项：名称|类型|显示名（类型缺省为文本）"></textarea></label>
+          <template v-if="mode.includes('动作')"><label>前置条件<textarea v-model="form.guardText" rows="3" placeholder="每行一项：条件|结论（结论缺省为通过）"></textarea></label><label>风险级<select v-model="form.risk"><option>L1</option><option>L2</option></select></label></template>
+          <label>适配器<input v-model="form.adapter" maxlength="64"></label>
+        </template>
+        <template v-if="mode==='新增对象'"><label>业务主键<input required v-model="form.primaryKey" maxlength="64"></label><label>主键显示名<input required v-model="form.pkLabel" maxlength="24"></label></template>
+        <template v-if="mode.includes('属性')"><label>数据类型<select v-model="form.dataType" :disabled="form.name===obj.primaryKey"><option v-for="dt in M.dataTypes">{{dt}}</option></select></label><label><input type="checkbox" v-model="form.required" :disabled="form.name===obj.primaryKey"> 必填</label>
+          <button type="button" v-if="mode==='编辑属性'&&form.name!==obj.primaryKey" class="danger" @click="show('删除属性',form)">删除属性</button></template>
+        <template v-if="mode.includes('关系')"><p>源：{{form.from}}</p><label>目标对象<select v-model="form.to" :disabled="mode==='编辑关系'"><option v-for="t in model.types.filter(t=>M.allowsReference(model,form.from.split(':')[0],t.packageKey))" :value="t.id">{{t.label}} / {{t.id}}</option></select></label><label>基数<select v-model="form.cardinality"><option v-for="card in M.cards">{{card}}</option></select></label>
+          <label v-if="mode==='编辑关系'&&['itsm:assignedTo','core:worksIn'].includes(form.id)">关系绑定<select v-model="form.kind" @change="form.field=form.kind?(form.id==='itsm:assignedTo'?'assigneeEmployeeCode':'orgCode'):''"><option value="">仅定义</option><option value="key">按样例业务键关联</option></select></label></template>
+        <template v-if="mode==='编辑语义'"><label>业务定义<textarea v-model="form.definition" maxlength="300"></textarea></label><label>同义词<input v-model="form.aliases" placeholder="用顿号分隔"></label></template>
+        <p>当前操作只写草稿，发布前可撤销。</p>
+      </template>
+      <section v-if="staged" class="callout"><strong>{{staged.title}}</strong><p>基于草稿 r{{staged.base}} · 确认前不修改模型。</p>
+        <details v-for="item in staged.items" :key="item.id"><summary>{{item.operation}} · {{item.label}} / {{item.id}}</summary><pre>{{previewDump(item)}}</pre></details>
+      </section>
+      <p role="alert" class="bad callout" v-if="error">{{error}}</p>
+      <div class="bar footer"><button type="button" @click="close">取消</button><button v-if="staged" type="button" class="primary" @click="confirmChange">确认写入草稿</button><button v-else class="primary" :disabled="loading">{{mode==='切换运行集合'?'确认切换':mode==='确认联合发布'?'确认发布快照':mode==='确认发布并上线'?'确认发布并上线':mode==='恢复到草稿'?'预览恢复差异':mode==='新建业务域'?'创建域草稿':'预览变更'}}</button></div>
+    </form>
+  </dialog>
+  <div v-if="notice" role="status" class="toast">{{notice}}</div>
+  </template>
+</div>
+</body>
+</html>

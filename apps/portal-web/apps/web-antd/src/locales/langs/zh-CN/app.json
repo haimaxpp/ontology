@@ -1,0 +1,23 @@
+{
+  "common": {
+    "cancel": "取消",
+    "confirm": "确认",
+    "logout": "退出登录",
+    "save": "保存"
+  },
+  "auth": {
+    "invalid": "用户名或口令不正确",
+    "login": "登录",
+    "password": "口令",
+    "username": "用户名"
+  },
+  "menu": {
+    "ai": "AI 建模",
+    "audit": "操作审计",
+    "graph": "关系画布",
+    "model": "本体模型",
+    "overview": "概览",
+    "releases": "版本与发布",
+    "verify": "业务验证"
+  }
+}
